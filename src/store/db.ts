@@ -349,6 +349,11 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     repository TEXT NOT NULL, worktree TEXT NOT NULL, revision TEXT NOT NULL, at TEXT NOT NULL, expires TEXT NOT NULL,
     head TEXT NOT NULL, goal TEXT NOT NULL, completed TEXT NOT NULL, next TEXT NOT NULL, PRIMARY KEY(repository,worktree)
   );`,
+  `CREATE TABLE IF NOT EXISTS item_links (
+    repository TEXT NOT NULL, src TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    dst TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, CHECK(src != dst), PRIMARY KEY(repository,src,dst)
+  );
+  CREATE INDEX IF NOT EXISTS idx_item_links_dst ON item_links(repository,dst);`,
 ];
 const SECURE_DELETE = 6;
 

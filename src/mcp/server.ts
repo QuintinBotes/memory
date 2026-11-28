@@ -16,6 +16,7 @@ import { READS_EXPIRED, band, confidence, rank, searchTerms, type Hit } from '..
 import { fuse, type Ranker } from '../recall/fuse.ts';
 import { rerank } from '../recall/rerank.ts';
 import { similarities } from '../recall/semantic.ts';
+import { itemLinks } from '../recall/links.ts';
 import { related, relatedTarget } from '../recall/related.ts';
 import { visibleItems } from '../recall/visible.ts';
 import { ITEMS_LABEL, LEAN_ROW_TOKENS, fence, leanRow, safe, safeJson } from '../render/rows.ts';
@@ -77,10 +78,11 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        id: { type: 'string', description: 'Read one hop of approved explicit dependencies from this item.' },
         path_or_symbol: { type: 'string', description: 'A path relative to the repository root, or a symbol key path#name#kind; a directory matches everything under it.' },
         depth: { type: 'integer', minimum: 0, description: 'How many path segments below the prefix to match; 0 is the prefix itself. Default: all.' },
       },
-      required: ['path_or_symbol'],
+      oneOf: [{ required: ['path_or_symbol'] }, { required: ['id'] }],
       additionalProperties: false,
     },
   },
@@ -212,6 +214,10 @@ export async function searchHits(query: string, paths: string[], data: string, c
 }
 
 function relatedTool(args: Args, data: string, config: Config, context: Context, cwd: string): string {
+  if (args['id'] !== undefined) {
+    if (args['depth'] !== undefined || args['path_or_symbol'] !== undefined) throw new ToolError('give one item id or a path');
+    return itemLinks(data,config,context,cwd,text(args,'id')) || 'No current links.';
+  }
   const target = relatedTarget(cwd, text(args, 'path_or_symbol'));
   if (target === null) throw new ToolError('path_or_symbol is a path inside the repository, or a symbol key path#name#kind');
   const depth = args['depth'];

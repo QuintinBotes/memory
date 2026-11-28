@@ -47,6 +47,7 @@ import { appendInjections, injectionLock, logWithheld } from './store/injections
 import { PROPOSALS_LABEL, fence } from './render/rows.ts';
 import { PLAN_VERSION, buildConsentPlan, covers, uncovered } from './consent/plan.ts';
 import { executePurge, previewPurge, PurgeResidueError, type PurgeScope } from './consent/purge.ts';
+import { itemLinks } from './recall/links.ts';
 import { handoff } from './handoff.ts';
 import { importLinear } from './import/linear.ts';
 import { importSilos } from './import/import.ts';
@@ -249,6 +250,9 @@ const USAGE = `usage: memory <command>
   transcript
       the SessionEnd and PostCompact hook, with the transcripts opt-in on: records the transcript's path (never its text),
       or a compaction's redacted summary as an episode; the next session start or sweep reads the corrections
+  link <id> depends-on <id> | unlink <id> depends-on <id>
+  related --id <id>
+      read up to ten approved dependencies or dependents, within the session budget
   evidence <item-id>
       read the original redacted records for a captured decision
   handoff save --goal <text> --done <text> --next <text> [--replace <revision>]
@@ -1078,6 +1082,12 @@ async function decideCommand(args: string[], data: string, cwd: string, decision
 
 /** `memory related <path-or-symbol> [--depth <n>]`: what is anchored at or under it. */
 function relatedCommand(args: string[], data: string, cwd: string): void {
+  if (args[0] === '--id') {
+    if (args.length !== 2) throw new Refusal('give one item id',2);
+    const config = setUp(data);
+    if (config.recallOff) return void console.error('Recall is off.');
+    return void process.stdout.write(itemLinks(data,config,resolveContext(cwd,config,currentConfigDir()),cwd,args[1]!) || 'No current links.\n');
+  }
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { depth: { type: 'string' } } });
   if (positionals.length !== 1) throw new Refusal('give one path or symbol', 2);
   if (values.depth !== undefined && !/^\d+$/.test(values.depth)) throw new Refusal('--depth takes a whole number', 2);
@@ -1859,6 +1869,12 @@ async function main(argv: string[]): Promise<void> {
       return transcriptHook(data);
     case 'pre-compact':
       return preCompactHook(data);
+    case 'link':
+    case 'unlink': {
+      if (rest.length !== 3 || rest[1] !== 'depends-on') throw new Refusal('use link or unlink <id> depends-on <id>',2);
+      const config = setUp(data);
+      return void console.log(itemLinks(data,config,resolveContext(process.cwd(),config,currentConfigDir()),process.cwd(),rest[0]!,{to:rest[2]!,remove:command === 'unlink'}));
+    }
     case 'handoff':
       return void console.log(handoff(rest, data, setUp(data), process.cwd()));
     case 'evidence':

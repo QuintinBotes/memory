@@ -905,6 +905,10 @@ repository that matches no tenant is skipped: no model call, nothing written.
 deterministic filter the tests use; `apiModel` is the Claude Haiku alias;
 `skipTainted` (default `false`) is described above.
 
+## Links between approved items
+
+Use `memory link <policy-id> depends-on <hazard-id>` to connect items in different parts of the same repository. Both endpoints must be current and either owner-stated or explicitly approved. Use `memory related --id <id>` or `memory_related({"id":"..."})` to follow one hop. Rows label the outgoing direction `depends-on` and the incoming direction `required-by`. Only visible, rechecked endpoints are returned, within the session budget and a maximum of ten neighbors. Use `memory unlink <policy-id> depends-on <hazard-id>` to remove a dependency. Existing path lookup keeps its own behavior.
+
 ## What agents can do
 
 The plugin runs an MCP server with five tools. None of them can approve,

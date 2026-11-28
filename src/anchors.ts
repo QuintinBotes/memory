@@ -1,3 +1,4 @@
+import { inTransaction } from './store/transaction.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { git } from './context.ts';
 import { sha256, type Anchor } from './items.ts';
@@ -86,16 +87,11 @@ const at = (a: Anchor): string => (a.start === undefined ? a.path : `${a.path}:$
 
 /** One status change and its audit row, or neither. */
 function transition(db: DatabaseSync, apply: () => boolean, audit: () => void): boolean {
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return inTransaction(db, () => {
     const changed = apply();
     if (changed) audit();
-    db.exec('COMMIT');
     return changed;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
+  });
 }
 
 /**

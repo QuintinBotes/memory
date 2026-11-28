@@ -32,6 +32,7 @@ export const DATA_CATEGORIES = [
   { id: 'linear', since: 17, text: 'An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence.' },
   { id: 'localCapture', since: 17, text: 'When automatic capture explicitly selects Ollama, the redacted transcript is sent only to the configured local model on loopback. It never falls back to a hosted model.' },
   { id: 'handoff', since: 17, text: 'A handoff you explicitly save stores the goal, completed check, next step, HEAD, time and a hash of the worktree path in the bound tenant. It expires after 48 hours and can be read and cleared from that worktree.' },
+  { id: 'links', since: 18, text: 'The owner can record a dependency between two approved repository items. Links are stored with both endpoints in the tenant and are read on request. Purging either endpoint deletes the link.' },
 ] as const;
 export const PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
 
