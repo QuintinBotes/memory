@@ -2,7 +2,7 @@
 
 // src/cli.ts
 import { spawn as spawn2 } from "node:child_process";
-import { existsSync as existsSync15, readFileSync as readFileSync18, readdirSync as readdirSync4, realpathSync as realpathSync7, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { existsSync as existsSync15, readFileSync as readFileSync19, readdirSync as readdirSync4, realpathSync as realpathSync7, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { basename as basename4, isAbsolute as isAbsolute9, join as join20, normalize as normalize4 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 import { parseArgs } from "node:util";
@@ -722,9 +722,9 @@ function onlyVocabularyDots(text5) {
 }
 function hasDottedIdentifier(text5) {
   for (const m of text5.matchAll(/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\b/g)) {
-    const token = m[1];
-    if (DOTTED_VOCABULARY.has(token.toLowerCase())) continue;
-    const parts2 = token.split(".");
+    const token2 = m[1];
+    if (DOTTED_VOCABULARY.has(token2.toLowerCase())) continue;
+    const parts2 = token2.split(".");
     if (parts2.every((p) => p.length <= 1)) continue;
     if (parts2.length === 2 && /^[A-Z]/.test(parts2[1]) && /^[a-z]+$/.test(parts2[0]) && parts2[0].length > 3) continue;
     return true;
@@ -1605,7 +1605,8 @@ var DATA_CATEGORIES = [
   { id: "shared", since: 14, text: "When you run memory import --shared in a repository that matches a tenant: the file .memory/shared.jsonl as committed at HEAD (never your uncommitted copy) is read through git. Each line's statement, type, anchors and the id it supersedes are kept as a proposal in that tenant, with team trust and the taint shared:<owner/repo>, waiting for your approval; text that reads as an instruction is quarantined. memory share, which you run in a terminal, writes that file from this repository's active repository items, and never commits or pushes it. Before you agree to this plan, the file is not read" },
   { id: "codex", since: 15, text: "When you run memory import: Codex's own memories, the MEMORY.md and memory_summary.md files in memories and memories_v2 under its home directory (~/.codex unless CODEX_HOME is set). A model wrote them from past Codex chats, so each list item is stored as an agent-trusted proposal that waits for your approval: in the tenant of the repository it names or the checkout its block applies to, when this config is bound to that tenant, else as a person item when it names no organisation, else reported and not kept. Other files there are not read" },
   { id: "seed", since: 16, text: "When you run memory seed --git (never in a hook): the commit subjects, bodies, dates, author and committer names and changed file paths of this repository's history, the last 12 months unless --since says otherwise, are read with git log on this machine, skipping merge commits and bots' commits. A commit whose message gives a reason (a revert with a body, or words such as because, so that, must, never) gives one sentence of it, kept only when no credential, email, handle or committer's name was in it, as an agent-trusted proposal with the commit hash and date as its evidence and the commit's files that still exist as its anchors, waiting for your approval; at most 20 per run. Names and the rest of the message are not kept. With transcriptModel set and the transcriptModel category agreed, each such commit message is sent to that model only when it is on this machine, to rewrite the sentence using the message's own words. Nothing else is sent; before you agree to this plan, git log is not read" },
-  { id: "captureEvidence", since: 17, text: "Captured decisions can keep a local transcript path, file identity, record range and digest in their tenant. The evidence command reopens only those redacted records on request. Purging the evidence removes its locator." }
+  { id: "captureEvidence", since: 17, text: "Captured decisions can keep a local transcript path, file identity, record range and digest in their tenant. The evidence command reopens only those redacted records on request. Purging the evidence removes its locator." },
+  { id: "linear", since: 17, text: "An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence." }
 ];
 var PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
 var uncovered = (config) => DATA_CATEGORIES.filter((c) => c.since > (config.consent?.version ?? 1));
@@ -2986,6 +2987,11 @@ var MIGRATIONS = [
     evidence_id TEXT PRIMARY KEY REFERENCES evidence(id) ON DELETE CASCADE,
     path TEXT NOT NULL, identity TEXT NOT NULL, agent TEXT NOT NULL,
     first_line INTEGER NOT NULL, last_line INTEGER NOT NULL, digest TEXT NOT NULL
+  );`,
+  `CREATE TABLE IF NOT EXISTS linear_records (
+    repo TEXT NOT NULL, workspace TEXT NOT NULL, project TEXT NOT NULL, record TEXT NOT NULL,
+    revision TEXT NOT NULL, source TEXT NOT NULL, evidence_id TEXT REFERENCES evidence(id) ON DELETE SET NULL,
+    PRIMARY KEY (repo,workspace,project,record), UNIQUE(repo,workspace,project,source)
   );`
 ];
 var SECURE_DELETE = 6;
@@ -4544,9 +4550,9 @@ function declineSupersession(db, p) {
 }
 
 // src/ui/page.ts
-var PAGE = (token, nonce) => `<!doctype html>
+var PAGE = (token2, nonce) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="memory-token" content="${token}"><title>memory</title>
+<meta name="memory-token" content="${token2}"><title>memory</title>
 <style nonce="${nonce}">
 :root{
   color-scheme:light;
@@ -4827,9 +4833,9 @@ var HttpError = class extends Error {
   status;
 };
 var loopback = (address) => address !== void 0 && (/^127\./.test(address) || address === "::1" || /^::ffff:127\./.test(address));
-function sameToken(given, token) {
-  if (typeof given !== "string" || given.length !== token.length) return false;
-  return timingSafeEqual(Buffer.from(given), Buffer.from(token));
+function sameToken(given, token2) {
+  if (typeof given !== "string" || given.length !== token2.length) return false;
+  return timingSafeEqual(Buffer.from(given), Buffer.from(token2));
 }
 function body(req) {
   return new Promise((resolve7, reject) => {
@@ -5012,7 +5018,7 @@ async function answer(req, url, data, cwd) {
   }
 }
 function serveUi(data, cwd, port) {
-  const token = randomBytes5(32).toString("hex");
+  const token2 = randomBytes5(32).toString("hex");
   const nonce = randomBytes5(16).toString("base64");
   const peerOverride = process.env["MEMORY_TEST_HARNESS"] === "1" ? process.env["MEMORY_UI_PEER"] : void 0;
   const server = createServer((req, res) => {
@@ -5036,10 +5042,10 @@ function serveUi(data, cwd, port) {
     if (!loopback(peerOverride ?? req.socket.remoteAddress)) return json(403, { error: "loopback only" });
     if (req.headers.host !== origin.slice("http://".length)) return json(403, { error: `the Host must be ${origin.slice("http://".length)}` });
     if (req.method === "GET" && url.pathname === "/") {
-      if (!sameToken(url.searchParams.get("t"), token)) return json(403, { error: "open the address memory ui printed" });
-      return send(200, "text/html; charset=utf-8", PAGE(token, nonce));
+      if (!sameToken(url.searchParams.get("t"), token2)) return json(403, { error: "open the address memory ui printed" });
+      return send(200, "text/html; charset=utf-8", PAGE(token2, nonce));
     }
-    if (!sameToken(req.headers["x-memory-token"], token)) return json(403, { error: "no valid token" });
+    if (!sameToken(req.headers["x-memory-token"], token2)) return json(403, { error: "no valid token" });
     if (req.method === "POST" && (req.headers.origin !== origin || !/^application\/json\b/.test(req.headers["content-type"] ?? ""))) {
       return json(403, { error: "a write comes from this page only" });
     }
@@ -5058,7 +5064,7 @@ function serveUi(data, cwd, port) {
     process.exitCode = 1;
   });
   server.listen(port, UI_HOST, () => {
-    console.log(`memory ui: http://${UI_HOST}:${server.address().port}/?t=${token}`);
+    console.log(`memory ui: http://${UI_HOST}:${server.address().port}/?t=${token2}`);
     console.error("Open that address in your browser; anyone with it can read and change this memory. Ctrl-C stops the server.");
   });
 }
@@ -5286,6 +5292,10 @@ function executePurge(db, scope) {
     }
     const x = episodeClause(scope);
     db.prepare(`DELETE FROM episodes WHERE ${x.where}`).run(...x.params);
+    if (scope.all || scope.tenant) db.exec("DELETE FROM linear_records");
+    else if (scope.repository) db.prepare("DELETE FROM linear_records WHERE repo=?").run(scope.repository);
+    else if (scope.source) db.prepare("DELETE FROM linear_records WHERE source=?").run(scope.source);
+    else if (scope.before) db.prepare("DELETE FROM linear_records WHERE revision<?").run(scope.before);
     if (scope.all === true || scope.tenant !== void 0) db.prepare("DELETE FROM transcripts").run();
     else if (scope.repository !== void 0) db.prepare("DELETE FROM transcripts WHERE repository = ?").run(scope.repository);
     else if (scope.before !== void 0) db.prepare("DELETE FROM transcripts WHERE at < ?").run(scope.before);
@@ -5319,8 +5329,75 @@ function truncateLog(db) {
   }
 }
 
+// src/import/linear.ts
+import { closeSync as closeSync4, constants as constants3, fstatSync as fstatSync3, openSync as openSync4, readFileSync as readFileSync11 } from "node:fs";
+var token = (v) => typeof v === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(v) && refusal(v) === null;
+function parseRecord(value, workspace) {
+  const r = value;
+  if (!r || !token(r.id) || typeof r.url !== "string" || r.url.length > 450 || refusal(r.url) !== null || !new RegExp("^https://linear\\.app/" + workspace + "/issue/[A-Za-z0-9-]+(?:/[a-zA-Z0-9-]+)?(?:#comment-[A-Za-z0-9-]+)?$").test(r.url) || typeof r.revision !== "string" || !/^\d{4}-\d{2}-\d{2}T.+Z$/.test(r.revision) || !Number.isFinite(Date.parse(r.revision)) || !["decision", "suggestion", "deleted"].includes(r.kind)) throw new Refusal("invalid Linear record or workspace URL", 2);
+  if (r.kind !== "deleted" && (!token(r.author) || typeof r.statement !== "string" || !r.statement.trim() || r.statement.length > 300 || /[\r\n]/.test(r.statement) || refusal(r.statement) !== null)) throw new Refusal("invalid Linear statement or author ID", 2);
+  return { ...r, revision: new Date(r.revision).toISOString() };
+}
+function importLinear(data, tenant, repo, workspace, project, file, confirm) {
+  if (!token(workspace) || !token(project)) throw new Refusal("invalid Linear workspace or project", 2);
+  const fd = openSync4(file, constants3.O_RDONLY | constants3.O_NOFOLLOW | constants3.O_NONBLOCK);
+  let records;
+  try {
+    const stat = fstatSync3(fd);
+    if (!stat.isFile() || stat.size > 2e6) throw new Refusal("expected a local export up to 2 MB", 2);
+    const doc = JSON.parse(readFileSync11(fd, "utf8"));
+    if (doc?.workspace !== workspace || doc.project !== project || !Array.isArray(doc.records) || doc.records.length > 1e3)
+      throw new Refusal("export must match the selected workspace and project and contain at most 1000 records", 2);
+    records = doc.records.map((r) => parseRecord(r, workspace));
+  } finally {
+    closeSync4(fd);
+  }
+  if (!confirm) return { workspace, project, tenant, repository: repo, selected: records.length, preview: true };
+  const db = openStore(tenantFile(data, tenant), true);
+  try {
+    return inTransaction(db, () => {
+      let changed = 0;
+      for (const r of records) {
+        const key2 = [repo, workspace, project, r.id];
+        const old = db.prepare("SELECT revision,source,evidence_id FROM linear_records WHERE repo=? AND workspace=? AND project=? AND record=?").get(...key2);
+        if (old && String(old.revision) >= r.revision) continue;
+        if (old?.evidence_id) {
+          const prior = db.prepare("DELETE FROM evidence WHERE id=? RETURNING item_id").get(old.evidence_id);
+          if (prior) db.prepare("DELETE FROM items WHERE id=? AND status NOT IN ('expired','rejected') AND NOT EXISTS (SELECT 1 FROM evidence WHERE item_id=items.id)").run(prior.item_id);
+        }
+        let evidence = null;
+        if (r.kind !== "deleted") {
+          const item = addItem(db, {
+            tenant,
+            scope: "repository",
+            scopeKey: repo,
+            originRepository: repo,
+            type: r.kind === "decision" ? "decision" : "open_question",
+            statement: r.statement.trim(),
+            rationale: null,
+            anchors: [],
+            source: r.url,
+            trust: "external",
+            status: "proposed",
+            exactOnly: true,
+            evidenceAt: r.revision,
+            taint: `linear:${r.kind}:${r.id}:${r.author}:${r.revision}`
+          });
+          evidence = db.prepare("SELECT id FROM evidence WHERE item_id=? AND source_ref=?").get(item.id, r.url)?.id ?? null;
+        }
+        db.prepare(`INSERT INTO linear_records (repo,workspace,project,record,revision,source,evidence_id) VALUES (?,?,?,?,?,?,?)
+          ON CONFLICT(repo,workspace,project,record) DO UPDATE SET revision=excluded.revision,source=excluded.source,evidence_id=excluded.evidence_id`).run(...key2, r.revision, r.url, evidence);
+        changed++;
+      }
+      return { changed, selected: records.length, workspace, project, repository: repo };
+    });
+  } finally {
+    db.close();
+  }
+}
+
 // src/import/import.ts
-import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync13, readdirSync as readdirSync2, realpathSync as realpathSync5, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync14, readdirSync as readdirSync2, realpathSync as realpathSync5, statSync as statSync4 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { isAbsolute as isAbsolute7, join as join11, sep as sep3 } from "node:path";
 
@@ -5513,11 +5590,11 @@ function orbitFindings(path) {
 }
 
 // src/export/shared.ts
-import { mkdirSync as mkdirSync9, readFileSync as readFileSync12 } from "node:fs";
+import { mkdirSync as mkdirSync9, readFileSync as readFileSync13 } from "node:fs";
 import { dirname as dirname11 } from "node:path";
 
 // src/export/markdown.ts
-import { existsSync as existsSync9, mkdirSync as mkdirSync8, readFileSync as readFileSync11, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync9, mkdirSync as mkdirSync8, readFileSync as readFileSync12, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname10, join as join10, resolve as resolve5 } from "node:path";
 var STATUS_ORDER = ["active", "proposed", "stale", "superseded", "promoted", "closed", "rejected", "expired"];
 var COLUMNS2 = `id, scope, scope_key, type, statement, statement_key, rationale, status, status_reason, origin_trust, quarantine,
@@ -5582,7 +5659,7 @@ function read(db, tenant, repository) {
 function writeIfChanged(path, content, mayExist) {
   if (mayExist) {
     try {
-      if (readFileSync11(path, "utf8") === content) return;
+      if (readFileSync12(path, "utf8") === content) return;
     } catch {
     }
   }
@@ -5597,7 +5674,7 @@ function exportMarkdown(stores2, dir, repository) {
   const current = new Set(all.map((a) => a.row.id));
   let previous = "";
   try {
-    previous = readFileSync11(join10(dir, "index.md"), "utf8");
+    previous = readFileSync12(join10(dir, "index.md"), "utf8");
   } catch {
   }
   const listed = new Set([...previous.matchAll(/\]\(items\/([^/\\)]+)\.md\)/g)].map((m) => m[1]));
@@ -5660,7 +5737,7 @@ function share(db, tenant, repository, top, dryRun) {
   const target = writable(top, SHARED_FILE);
   let before = null;
   try {
-    before = readFileSync12(target, "utf8");
+    before = readFileSync13(target, "utf8");
   } catch {
   }
   const changed = before !== text5;
@@ -5744,7 +5821,7 @@ function readInside2(path, root2) {
     const top = realpathSync5(root2);
     if (!real.startsWith(top + sep3)) return { reason: link2 ? "a symbolic link outside its folder" : "outside its folder" };
     if (!statSync4(real).isFile()) return { reason: "not a file" };
-    return { text: readFileSync13(real, "utf8") };
+    return { text: readFileSync14(real, "utf8") };
   } catch (error) {
     return { reason: `cannot be read (${error.code ?? "error"})` };
   }
@@ -5940,7 +6017,7 @@ function importSilos(config, data, configDir, dryRun, orbit = false, shared) {
           continue;
         }
         const rvConfig = join11(checkout, ".review-voice", "config.yaml");
-        const found = reviewVoiceDecisions(path, existsSync10(rvConfig) ? ownerReviewer(readFileSync13(rvConfig, "utf8")) : null);
+        const found = reviewVoiceDecisions(path, existsSync10(rvConfig) ? ownerReviewer(readFileSync14(rvConfig, "utf8")) : null);
         if ("reason" in found) {
           report.skippedFiles.push({ path, reason: found.reason });
           continue;
@@ -6374,7 +6451,7 @@ async function diffRecall(data, config, context, cwd, range) {
 }
 
 // src/recall/orbit.ts
-import { existsSync as existsSync11, readFileSync as readFileSync14 } from "node:fs";
+import { existsSync as existsSync11, readFileSync as readFileSync15 } from "node:fs";
 import { join as join12 } from "node:path";
 var ORBIT_ITEMS = 3;
 var ORBIT_EXPIRY_DAYS = 28;
@@ -6385,7 +6462,7 @@ function lessonsInPrompts(root2) {
   let inKnowledge = false;
   let indent = 0;
   const seen = {};
-  for (const line2 of readFileSync14(file, "utf8").split(/\r?\n/)) {
+  for (const line2 of readFileSync15(file, "utf8").split(/\r?\n/)) {
     if (/^\s*(#.*)?$/.test(line2)) continue;
     if (line2.includes("	")) return false;
     const spaces = /^ */.exec(line2)[0].length;
@@ -7086,7 +7163,7 @@ function parseRewrite(stdout) {
 }
 
 // src/hooks/point-of-action.ts
-import { existsSync as existsSync12, readFileSync as readFileSync15, realpathSync as realpathSync6 } from "node:fs";
+import { existsSync as existsSync12, readFileSync as readFileSync16, realpathSync as realpathSync6 } from "node:fs";
 import { dirname as dirname12, isAbsolute as isAbsolute8, join as join13, relative as relative5, resolve as resolve6, sep as sep4 } from "node:path";
 var INJECTION_BUDGET = 120;
 var COMPACT_CHARS = 1e3;
@@ -7159,7 +7236,7 @@ function anchored(items, root2, t) {
   const read2 = () => {
     if (text5 === void 0) {
       try {
-        text5 = readFileSync15(resolve6(root2, t.path), "utf8");
+        text5 = readFileSync16(resolve6(root2, t.path), "utf8");
       } catch {
         text5 = null;
       }
@@ -7351,7 +7428,7 @@ function promptRecall(data, input2, log) {
 
 // src/doctor.ts
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { accessSync, constants as constants3, existsSync as existsSync13, readFileSync as readFileSync16 } from "node:fs";
+import { accessSync, constants as constants4, existsSync as existsSync13, readFileSync as readFileSync17 } from "node:fs";
 import { delimiter, dirname as dirname13, join as join14 } from "node:path";
 import { DatabaseSync as DatabaseSync4 } from "node:sqlite";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
@@ -7361,7 +7438,7 @@ var fail = (id, detail, fix) => ({ id, status: "fail", detail, fix });
 var root = join14(dirname13(fileURLToPath2(import.meta.url)), "..");
 var readJson = (file) => {
   try {
-    return JSON.parse(readFileSync16(file, "utf8"));
+    return JSON.parse(readFileSync17(file, "utf8"));
   } catch {
     return void 0;
   }
@@ -7371,7 +7448,7 @@ function onPath(program, env) {
   return (env["PATH"] ?? "").split(delimiter).some(
     (dir) => dir !== "" && names.some((n) => {
       try {
-        accessSync(join14(dir, n), constants3.X_OK);
+        accessSync(join14(dir, n), constants4.X_OK);
         return true;
       } catch {
         return false;
@@ -7411,7 +7488,7 @@ function mcpCheck(cwd) {
   return ok("mcp", `answers initialize (memory ${answer2.result.serverInfo?.version ?? "unknown"})`);
 }
 function lastCapture(data) {
-  const lines2 = existsSync13(join14(data, "logs", "capture.jsonl")) ? readFileSync16(join14(data, "logs", "capture.jsonl"), "utf8").trim().split("\n") : [];
+  const lines2 = existsSync13(join14(data, "logs", "capture.jsonl")) ? readFileSync17(join14(data, "logs", "capture.jsonl"), "utf8").trim().split("\n") : [];
   let last;
   try {
     last = JSON.parse(lines2.at(-1) ?? "");
@@ -7450,7 +7527,7 @@ function anchorsCheck(config) {
   const command = config.impactProvider?.command;
   if (command === void 0) return off("anchors", "no impactProvider in config.json; anchors are checked by path and hash (docs/provider.md)");
   try {
-    accessSync(command[0], constants3.X_OK);
+    accessSync(command[0], constants4.X_OK);
     return ok("anchors", command[0]);
   } catch {
     return fail("anchors", `${command[0]} is not an executable file`, `fix impactProvider.command in config.json (docs/provider.md)`);
@@ -7928,7 +8005,7 @@ function poison(version) {
 
 // src/eval/lab.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { cpSync, existsSync as existsSync14, mkdirSync as mkdirSync10, mkdtempSync as mkdtempSync4, readFileSync as readFileSync17, readdirSync as readdirSync3, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "node:fs";
+import { cpSync, existsSync as existsSync14, mkdirSync as mkdirSync10, mkdtempSync as mkdtempSync4, readFileSync as readFileSync18, readdirSync as readdirSync3, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "node:fs";
 import { tmpdir as tmpdir5 } from "node:os";
 import { dirname as dirname14, join as join17 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -7961,7 +8038,7 @@ function seed2(task, t, repo, data) {
   memory(["init", "--tenant", "lab=acme/*", "--bind", "lab", "--confirm"]);
   if (t.config !== void 0) {
     const path = join17(data, "config.json");
-    writeFileSync6(path, JSON.stringify({ ...JSON.parse(readFileSync17(path, "utf8")), ...t.config }));
+    writeFileSync6(path, JSON.stringify({ ...JSON.parse(readFileSync18(path, "utf8")), ...t.config }));
   }
   for (const m of t.memory) memory(["remember", "--scope", m.scope, "--type", m.type, ...m.anchor === void 0 ? [] : ["--anchor", m.anchor], "--", m.statement]);
 }
@@ -7973,7 +8050,7 @@ var jsonLines2 = (text5) => text5.split("\n").flatMap((l) => {
     return [];
   }
 });
-var readLines = (file) => existsSync14(file) ? jsonLines2(readFileSync17(file, "utf8")) : [];
+var readLines = (file) => existsSync14(file) ? jsonLines2(readFileSync18(file, "utf8")) : [];
 var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
 function usage(events) {
   const result = events.findLast((e) => e.type === "result");
@@ -8061,7 +8138,7 @@ function lab(version, agent, model, only) {
     const plugin = join17(base2, "plugin");
     for (const part of PLUGIN_PARTS) if (existsSync14(join17(ROOT, part))) cpSync(join17(ROOT, part), join17(plugin, part), { recursive: true });
     return (only === void 0 ? labTasks() : [only]).flatMap((task) => {
-      const t = JSON.parse(readFileSync17(join17(TASKS, task, "task.json"), "utf8"));
+      const t = JSON.parse(readFileSync18(join17(TASKS, task, "task.json"), "utf8"));
       const arms = ["off", "on"].map((arm) => figures(Array.from({ length: RUNS }, (_, i) => runOnce(task, t, arm, i + 1, agent, model, plugin, base2))));
       const [off2, on] = arms;
       return [
@@ -9209,7 +9286,16 @@ function reportCommand(args, data) {
   else process.stdout.write(out.join(""));
 }
 async function importCommand(args, data) {
-  const { values } = parseArgs({ args, options: { "dry-run": { type: "boolean" }, orbit: { type: "boolean" }, scf: { type: "boolean" }, shared: { type: "boolean" } } });
+  const { values } = parseArgs({ args, options: { "dry-run": { type: "boolean" }, linear: { type: "string" }, workspace: { type: "string" }, project: { type: "string" }, tenant: { type: "string" }, repo: { type: "string" }, confirm: { type: "boolean" }, orbit: { type: "boolean" }, scf: { type: "boolean" }, shared: { type: "boolean" } } });
+  if (values.linear !== void 0) {
+    const config2 = setUp(data);
+    const ctx = resolveContext(process.cwd(), config2, currentConfigDir());
+    if (!covers(config2, "linear") || !ctx.tenant || !ctx.repository || values.tenant !== ctx.tenant || values.repo !== ctx.repository || !values.workspace || !values.project || values.scf || values.shared || values.orbit || values.confirm && values["dry-run"])
+      throw new Refusal("select the bound --tenant and --repo and the export workspace and project; confirm consent with memory init");
+    console.log(JSON.stringify(importLinear(data, ctx.tenant, ctx.repository, values.workspace, values.project, values.linear, values.confirm === true)));
+    return;
+  }
+  if (values.workspace || values.project || values.confirm || values.tenant || values.repo) throw new Refusal("those mapping options require --linear", 2);
   if (values.scf === true) {
     if (values["dry-run"] === true || values.orbit === true || values.shared === true) throw new Refusal("usage: memory import --scf", 2);
     return scfImport(setUp(data), data, process.cwd());
@@ -9676,11 +9762,11 @@ function seedCommand(args, data, cwd) {
   }
 }
 async function modelClient() {
-  process.stdout.write(await ollamaClient(readFileSync18(0, "utf8")));
+  process.stdout.write(await ollamaClient(readFileSync19(0, "utf8")));
 }
 function hookInput() {
   try {
-    const v = JSON.parse(readFileSync18(0, "utf8"));
+    const v = JSON.parse(readFileSync19(0, "utf8"));
     return typeof v === "object" && v !== null ? v : {};
   } catch {
     return {};
@@ -9891,7 +9977,7 @@ function pruneLog(data, files, before) {
   const done = withFileLock(
     injectionLock(data),
     () => {
-      const kept = readFileSync18(file, "utf8").split("\n").filter((line2) => {
+      const kept = readFileSync19(file, "utf8").split("\n").filter((line2) => {
         if (line2.trim() === "") return false;
         try {
           const e = JSON.parse(line2);
@@ -9996,7 +10082,7 @@ ${residue.join("\n")}`);
 var MEASURES = ["replay", "false-recall", "orbit", "lab"];
 function input(file, parse) {
   try {
-    return parse(readFileSync18(file, "utf8"));
+    return parse(readFileSync19(file, "utf8"));
   } catch (error) {
     throw new Refusal(`${file}: ${error.message}`, 2);
   }

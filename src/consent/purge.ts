@@ -148,6 +148,10 @@ export function executePurge(db: DatabaseSync, scope: PurgeScope): PurgePreview 
     const x = episodeClause(scope);
     db.prepare(`DELETE FROM episodes WHERE ${x.where}`).run(...x.params);
     // Transcript records and compaction episodes (#12) likewise.
+    if (scope.all || scope.tenant) db.exec('DELETE FROM linear_records');
+    else if (scope.repository) db.prepare('DELETE FROM linear_records WHERE repo=?').run(scope.repository);
+    else if (scope.source) db.prepare('DELETE FROM linear_records WHERE source=?').run(scope.source);
+    else if (scope.before) db.prepare('DELETE FROM linear_records WHERE revision<?').run(scope.before);
     if (scope.all === true || scope.tenant !== undefined) db.prepare('DELETE FROM transcripts').run();
     else if (scope.repository !== undefined) db.prepare('DELETE FROM transcripts WHERE repository = ?').run(scope.repository);
     else if (scope.before !== undefined) db.prepare('DELETE FROM transcripts WHERE at < ?').run(scope.before);

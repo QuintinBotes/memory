@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Import a selected offline Linear decision export for review (#164).
+
 - Inspect a captured item with `memory evidence <id>` to see its redacted local transcript records (#163).
 
 ## [0.10.0] - 2026-11-28

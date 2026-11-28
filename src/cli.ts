@@ -47,6 +47,7 @@ import { appendInjections, injectionLock, logWithheld } from './store/injections
 import { PROPOSALS_LABEL, fence } from './render/rows.ts';
 import { PLAN_VERSION, buildConsentPlan, covers, uncovered } from './consent/plan.ts';
 import { executePurge, previewPurge, PurgeResidueError, type PurgeScope } from './consent/purge.ts';
+import { importLinear } from './import/linear.ts';
 import { importSilos } from './import/import.ts';
 import { SYMBOL_KEY } from './import/silos.ts';
 import { renderReport, tenantReport, testCoverage } from './report/report.ts';
@@ -758,7 +759,17 @@ function reportCommand(args: string[], data: string): void {
 }
 
 async function importCommand(args: string[], data: string): Promise<void> {
-  const { values } = parseArgs({ args, options: { 'dry-run': { type: 'boolean' }, orbit: { type: 'boolean' }, scf: { type: 'boolean' }, shared: { type: 'boolean' } } });
+  const { values } = parseArgs({ args, options: { 'dry-run': { type: 'boolean' }, linear: { type: 'string' }, workspace: { type: 'string' }, project: { type: 'string' }, tenant: { type: 'string' }, repo: { type: 'string' }, confirm: {type:'boolean'}, orbit: { type: 'boolean' }, scf: { type: 'boolean' }, shared: { type: 'boolean' } } });
+  if (values.linear !== undefined) {
+    const config = setUp(data);
+    const ctx = resolveContext(process.cwd(), config, currentConfigDir());
+    if (!covers(config,'linear') || !ctx.tenant || !ctx.repository || values.tenant !== ctx.tenant || values.repo !== ctx.repository ||
+        !values.workspace || !values.project || values.scf || values.shared || values.orbit || (values.confirm && values['dry-run']))
+      throw new Refusal('select the bound --tenant and --repo and the export workspace and project; confirm consent with memory init');
+    console.log(JSON.stringify(importLinear(data, ctx.tenant, ctx.repository, values.workspace, values.project, values.linear, values.confirm === true)));
+    return;
+  }
+  if (values.workspace || values.project || values.confirm || values.tenant || values.repo) throw new Refusal('those mapping options require --linear',2);
   if (values.scf === true) {
     if (values['dry-run'] === true || values.orbit === true || values.shared === true) throw new Refusal('usage: memory import --scf', 2);
     return scfImport(setUp(data), data, process.cwd());
