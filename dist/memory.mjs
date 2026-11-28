@@ -2,10 +2,10 @@
 
 // src/cli.ts
 import { spawn as spawn2 } from "node:child_process";
-import { existsSync as existsSync15, readFileSync as readFileSync19, readdirSync as readdirSync4, realpathSync as realpathSync7, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { existsSync as existsSync15, readFileSync as readFileSync19, readdirSync as readdirSync4, realpathSync as realpathSync8, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { basename as basename4, isAbsolute as isAbsolute9, join as join20, normalize as normalize4 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs as parseArgs2 } from "node:util";
 
 // src/warnings.ts
 function suppressSqliteExperimentalWarning() {
@@ -1607,7 +1607,8 @@ var DATA_CATEGORIES = [
   { id: "seed", since: 16, text: "When you run memory seed --git (never in a hook): the commit subjects, bodies, dates, author and committer names and changed file paths of this repository's history, the last 12 months unless --since says otherwise, are read with git log on this machine, skipping merge commits and bots' commits. A commit whose message gives a reason (a revert with a body, or words such as because, so that, must, never) gives one sentence of it, kept only when no credential, email, handle or committer's name was in it, as an agent-trusted proposal with the commit hash and date as its evidence and the commit's files that still exist as its anchors, waiting for your approval; at most 20 per run. Names and the rest of the message are not kept. With transcriptModel set and the transcriptModel category agreed, each such commit message is sent to that model only when it is on this machine, to rewrite the sentence using the message's own words. Nothing else is sent; before you agree to this plan, git log is not read" },
   { id: "captureEvidence", since: 17, text: "Captured decisions can keep a local transcript path, file identity, record range and digest in their tenant. The evidence command reopens only those redacted records on request. Purging the evidence removes its locator." },
   { id: "linear", since: 17, text: "An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence." },
-  { id: "localCapture", since: 17, text: "When automatic capture explicitly selects Ollama, the redacted transcript is sent only to the configured local model on loopback. It never falls back to a hosted model." }
+  { id: "localCapture", since: 17, text: "When automatic capture explicitly selects Ollama, the redacted transcript is sent only to the configured local model on loopback. It never falls back to a hosted model." },
+  { id: "handoff", since: 17, text: "A handoff you explicitly save stores the goal, completed check, next step, HEAD, time and a hash of the worktree path in the bound tenant. It expires after 48 hours and can be read and cleared from that worktree." }
 ];
 var PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
 var uncovered = (config) => DATA_CATEGORIES.filter((c) => c.since > (config.consent?.version ?? 1));
@@ -2993,6 +2994,10 @@ var MIGRATIONS = [
     repo TEXT NOT NULL, workspace TEXT NOT NULL, project TEXT NOT NULL, record TEXT NOT NULL,
     revision TEXT NOT NULL, source TEXT NOT NULL, evidence_id TEXT REFERENCES evidence(id) ON DELETE SET NULL,
     PRIMARY KEY (repo,workspace,project,record), UNIQUE(repo,workspace,project,source)
+  );`,
+  `CREATE TABLE IF NOT EXISTS handoffs (
+    repository TEXT NOT NULL, worktree TEXT NOT NULL, revision TEXT NOT NULL, at TEXT NOT NULL, expires TEXT NOT NULL,
+    head TEXT NOT NULL, goal TEXT NOT NULL, completed TEXT NOT NULL, next TEXT NOT NULL, PRIMARY KEY(repository,worktree)
   );`
 ];
 var SECURE_DELETE = 6;
@@ -3260,6 +3265,7 @@ function hidePrivate(text5, state) {
   let out = "";
   let last = 0;
   for (const m of s.matchAll(/<(\/?)private>/gi)) {
+    state.sawTag = true;
     if (state.depth === 0) out += s.slice(last, m.index);
     if (m[1] === "") {
       if (state.depth === 0) out += HIDDEN;
@@ -3315,7 +3321,7 @@ function* writtenStrings(row4) {
 }
 function hidePrivateRecords(raw) {
   const state = { depth: 0, held: "" };
-  return raw.split("\n").map((row4) => {
+  const records = raw.split("\n").map((row4) => {
     let o;
     try {
       o = JSON.parse(row4);
@@ -3331,6 +3337,15 @@ function hidePrivateRecords(raw) {
       if (typeof at3 === "object" && at3 !== null) at3[t.path.at(-1)] = visible2;
     }
     return typeof o === "object" && o !== null ? o : null;
+  });
+  if (state.sawTag) return records;
+  return raw.split("\n").map((row4) => {
+    try {
+      const value = JSON.parse(row4);
+      return value && typeof value === "object" ? value : null;
+    } catch {
+      return null;
+    }
   });
 }
 function ownerTurns(file) {
@@ -5315,6 +5330,7 @@ function previewPurge(db, scope) {
     returnedToProposed: returnedToProposedIds.length,
     returnedToProposedIds,
     checks,
+    handoffs: count(db, `SELECT COUNT(*) AS n FROM handoffs WHERE ${x.where}`, ...x.params),
     episodes: count(db, `SELECT COUNT(*) AS n FROM episodes WHERE ${x.where}`, ...x.params),
     episodesByRepository,
     episodesNotAttributable: count(db, "SELECT COUNT(*) AS n FROM episodes WHERE repository IS NULL")
@@ -5326,6 +5342,7 @@ function executePurge(db, scope) {
   const e = evidenceClause(scope);
   db.exec("BEGIN");
   try {
+    if (scope.item) db.prepare("DELETE FROM linear_records WHERE evidence_id IN (SELECT id FROM evidence WHERE item_id=?)").run(scope.item);
     db.prepare(`DELETE FROM items WHERE ${i.where}`).run(...i.params);
     if (e !== null) {
       const t = touched(e);
@@ -5344,6 +5361,7 @@ function executePurge(db, scope) {
       db.prepare(`DELETE FROM evidence WHERE ${e.where}`).run(...e.params);
     }
     const x = episodeClause(scope);
+    db.prepare(`DELETE FROM handoffs WHERE ${x.where}`).run(...x.params);
     db.prepare(`DELETE FROM episodes WHERE ${x.where}`).run(...x.params);
     if (scope.all || scope.tenant) db.exec("DELETE FROM linear_records");
     else if (scope.repository) db.prepare("DELETE FROM linear_records WHERE repo=?").run(scope.repository);
@@ -5379,6 +5397,82 @@ function truncateLog(db) {
         "the purge was applied, but another process is still reading the store, so the deleted text remains in its write-ahead log; close other memory sessions and run the same purge again"
       );
     }
+  }
+}
+
+// src/handoff.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { realpathSync as realpathSync5 } from "node:fs";
+import { parseArgs } from "node:util";
+var EMPTY = "No current handoff.";
+var DAY2 = 864e5;
+function handoff(args, data, config, cwd) {
+  const [action, ...rest] = args;
+  if (!["save", "read", "clear"].includes(action ?? "")) throw new Refusal("use handoff save, read or clear", 2);
+  const { values } = parseArgs({ args: rest, options: {
+    goal: { type: "string" },
+    done: { type: "string" },
+    next: { type: "string" },
+    replace: { type: "string" }
+  } });
+  if (action !== "save" && rest.length) throw new Refusal("only handoff save takes options", 2);
+  if (!covers(config, "handoff")) throw new Refusal("confirm the handoff category with memory init --confirm");
+  const context = resolveContext(cwd, config, currentConfigDir());
+  if (!context.tenant || !context.repository) throw new Refusal("a handoff requires a bound repository");
+  if (action === "read" && config.recallOff) throw new Refusal("recall is off");
+  const top = git(cwd, "rev-parse", "--show-toplevel")?.trim();
+  const head = git(cwd, "rev-parse", "--verify", "HEAD")?.trim();
+  if (!top || !head) throw new Refusal("a handoff requires a committed worktree");
+  const key2 = sha256(realpathSync5(top));
+  const repository = context.repository;
+  const now = /* @__PURE__ */ new Date();
+  const fields = [values.goal, values.done, values.next];
+  if (action === "save") {
+    for (const value of fields) {
+      const reason = refusal(value ?? "", void 0, true);
+      if (reason) throw new Refusal(`handoff requires --goal, --done and --next: ${reason}`, 2);
+    }
+  }
+  const db = openStore(tenantFile(data, context.tenant), action === "save");
+  if (!db) return EMPTY;
+  try {
+    return inTransaction(db, () => {
+      db.prepare("DELETE FROM handoffs WHERE expires <= ?").run(now.toISOString());
+      const row4 = db.prepare("SELECT * FROM handoffs WHERE repository=? AND worktree=?").get(repository, key2);
+      if (action === "read") {
+        if (!row4) return EMPTY;
+        const lines2 = [
+          `revision ${row4.revision}`,
+          `saved ${row4.at} at ${row4.head}${head === row4.head ? "" : " (HEAD has moved)"}`,
+          `goal: ${row4.goal}`,
+          `completed: ${row4.completed}`,
+          `next: ${row4.next}`,
+          `expires ${row4.expires}`
+        ];
+        return fence(ITEMS_LABEL, lines2.map(safe).join("\n") + "\n");
+      }
+      if (action === "clear") {
+        db.prepare("DELETE FROM handoffs WHERE repository=? AND worktree=?").run(repository, key2);
+        return "Handoff cleared.";
+      }
+      if (row4?.revision !== values.replace) throw new Refusal("handoff changed; read it and pass its revision with --replace");
+      const revision = randomUUID2();
+      db.prepare(`INSERT OR REPLACE INTO handoffs (repository,worktree,revision,at,expires,head,goal,completed,next)
+        VALUES (?,?,?,?,?,?,?,?,?)`).run(
+        repository,
+        key2,
+        revision,
+        now.toISOString(),
+        new Date(now.getTime() + 2 * DAY2).toISOString(),
+        head,
+        values.goal,
+        values.done,
+        values.next
+      );
+      return `Saved handoff revision ${revision}.`;
+    });
+  } finally {
+    db.close();
   }
 }
 
@@ -5418,6 +5512,7 @@ function importLinear(data, tenant, repo, workspace, project, file, confirm) {
           const prior = db.prepare("DELETE FROM evidence WHERE id=? RETURNING item_id").get(old.evidence_id);
           if (prior) db.prepare("DELETE FROM items WHERE id=? AND status NOT IN ('expired','rejected') AND NOT EXISTS (SELECT 1 FROM evidence WHERE item_id=items.id)").run(prior.item_id);
         }
+        const extractor = `linear:${workspace}:${project}:${r.id}`;
         let evidence = null;
         if (r.kind !== "deleted") {
           const item = addItem(db, {
@@ -5433,10 +5528,11 @@ function importLinear(data, tenant, repo, workspace, project, file, confirm) {
             trust: "external",
             status: "proposed",
             exactOnly: true,
+            extractor,
             evidenceAt: r.revision,
             taint: `linear:${r.kind}:${r.id}:${r.author}:${r.revision}`
           });
-          evidence = db.prepare("SELECT id FROM evidence WHERE item_id=? AND source_ref=?").get(item.id, r.url)?.id ?? null;
+          evidence = db.prepare("SELECT id FROM evidence WHERE item_id=? AND source_ref=? AND extractor=?").get(item.id, r.url, extractor)?.id ?? null;
         }
         db.prepare(`INSERT INTO linear_records (repo,workspace,project,record,revision,source,evidence_id) VALUES (?,?,?,?,?,?,?)
           ON CONFLICT(repo,workspace,project,record) DO UPDATE SET revision=excluded.revision,source=excluded.source,evidence_id=excluded.evidence_id`).run(...key2, r.revision, r.url, evidence);
@@ -5450,7 +5546,7 @@ function importLinear(data, tenant, repo, workspace, project, file, confirm) {
 }
 
 // src/import/import.ts
-import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync14, readdirSync as readdirSync2, realpathSync as realpathSync5, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync14, readdirSync as readdirSync2, realpathSync as realpathSync6, statSync as statSync4 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { isAbsolute as isAbsolute7, join as join11, sep as sep3 } from "node:path";
 
@@ -5870,8 +5966,8 @@ function readInside2(path, root2) {
   try {
     if (!existsSync10(path)) return { reason: "not there" };
     const link2 = lstatSync3(path).isSymbolicLink();
-    const real = realpathSync5(path);
-    const top = realpathSync5(root2);
+    const real = realpathSync6(path);
+    const top = realpathSync6(root2);
     if (!real.startsWith(top + sep3)) return { reason: link2 ? "a symbolic link outside its folder" : "outside its folder" };
     if (!statSync4(real).isFile()) return { reason: "not a file" };
     return { text: readFileSync14(real, "utf8") };
@@ -7216,7 +7312,7 @@ function parseRewrite(stdout) {
 }
 
 // src/hooks/point-of-action.ts
-import { existsSync as existsSync12, readFileSync as readFileSync16, realpathSync as realpathSync6 } from "node:fs";
+import { existsSync as existsSync12, readFileSync as readFileSync16, realpathSync as realpathSync7 } from "node:fs";
 import { dirname as dirname12, isAbsolute as isAbsolute8, join as join13, relative as relative5, resolve as resolve6, sep as sep4 } from "node:path";
 var INJECTION_BUDGET = 120;
 var COMPACT_CHARS = 1e3;
@@ -7232,8 +7328,8 @@ function locate(abs) {
   while (!existsSync12(dir) && dirname12(dir) !== dir) dir = dirname12(dir);
   const top = git(dir, "rev-parse", "--show-toplevel")?.trim();
   if (top === void 0 || top === "") return null;
-  const root2 = realpathSync6(top);
-  const path = relative5(root2, join13(realpathSync6(dir), relative5(dir, abs)));
+  const root2 = realpathSync7(top);
+  const path = relative5(root2, join13(realpathSync7(dir), relative5(dir, abs)));
   return path.startsWith("..") || isAbsolute8(path) ? null : { root: root2, path: path.split(sep4).join("/") };
 }
 function touched2(input2, cwd) {
@@ -8097,6 +8193,7 @@ function seed2(task, t, repo, data) {
     const path = join17(data, "config.json");
     writeFileSync6(path, JSON.stringify({ ...JSON.parse(readFileSync18(path, "utf8")), ...t.config }));
   }
+  if (t.handoff) memory(["handoff", "save", "--goal", t.handoff.goal, "--done", t.handoff.done, "--next", t.handoff.next]);
   for (const m of t.memory) memory(["remember", "--scope", m.scope, "--type", m.type, ...m.anchor === void 0 ? [] : ["--anchor", m.anchor], "--", m.statement]);
 }
 var jsonLines2 = (text5) => text5.split("\n").flatMap((l) => {
@@ -8154,6 +8251,7 @@ function runOnce(task, t, arm, n, agent, model, plugin, base2) {
   const grade2 = agentFailed ? null : spawnSync5(process.execPath, ["--test", ...tests], { cwd: repo, env: { PATH: process.env["PATH"] ?? "", LAB_REPO: repo }, stdio: "ignore", timeout: 12e4 });
   const injected = readLines(injectionLog(data)).filter((e) => e.event === "injected");
   return {
+    ...t.handoff ? { repeatedCheck: existsSync14(join17(repo, "schema-runs.txt")) } : {},
     agentFailed,
     passed: grade2?.status === 0,
     usage: agentFailed ? null : usage(jsonLines2(r.stdout ?? "")),
@@ -8182,6 +8280,7 @@ function figures(runs) {
   return {
     samples: { runs: runs.length, agent_failed: runs.filter((r) => r.agentFailed).length },
     pass_rate: Math.round(runs.filter((r) => r.passed).length / runs.length * 1e3) / 1e3,
+    ...runs.some((r) => r.repeatedCheck !== void 0) ? { repeated_completed_check: runs.filter((r) => r.repeatedCheck).length } : {},
     input_tokens: mean(used.map((u) => u.input)),
     cache_read_tokens: mean(used.map((u) => u.cacheRead)),
     turns: mean(used.map((u) => u.turns)),
@@ -8887,6 +8986,11 @@ var USAGE = `usage: memory <command>
   transcript
       the SessionEnd and PostCompact hook, with the transcripts opt-in on: records the transcript's path (never its text),
       or a compaction's redacted summary as an episode; the next session start or sweep reads the corrections
+  evidence <item-id>
+      read the original redacted records for a captured decision
+  handoff save --goal <text> --done <text> --next <text> [--replace <revision>]
+  handoff read | clear
+      save, inspect or clear this worktree's 48-hour handoff
   capture [--foreground]
       the Stop and SessionEnd hook: a filter model reads the redacted session transcript and keeps lessons and decisions
       as active items, merging repeats as evidence. Detaches at once so the hook returns; --foreground waits and reports.
@@ -8930,7 +9034,7 @@ function setUp(data) {
   return config;
 }
 function init(args, data) {
-  const { values } = parseArgs({
+  const { values } = parseArgs2({
     args,
     options: { tenant: { type: "string", multiple: true }, bind: { type: "string" }, automation: { type: "string" }, "failing-commands": { type: "string" }, transcripts: { type: "string" }, recall: { type: "string" }, scf: { type: "string", multiple: true }, confirm: { type: "boolean" } }
   });
@@ -9003,7 +9107,7 @@ ${added.map((c) => `  - ${c.text}
   console.error("Consent recorded. Memory is on for the tenants this config is bound to.");
 }
 async function embedCommand(args, data, cwd) {
-  const { values } = parseArgs({ args, options: { backfill: { type: "boolean" } } });
+  const { values } = parseArgs2({ args, options: { backfill: { type: "boolean" } } });
   if (values.backfill !== true) throw new Refusal("memory embed needs --backfill", 2);
   const config = setUp(data);
   if (!covers(config, "embeddings")) throw new Refusal("your consent does not cover embeddings yet; run memory init and confirm");
@@ -9152,7 +9256,7 @@ async function anchorsCommand(args, data, cwd) {
   }
 }
 async function remember(args, data, cwd) {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseArgs2({
     args,
     allowPositionals: true,
     options: {
@@ -9245,7 +9349,7 @@ function reachOf(values, config, context) {
 }
 var REACH_OPTIONS = { repo: { type: "string" }, "all-repos": { type: "boolean" } };
 function list(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...REACH_OPTIONS, expired: { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { ...REACH_OPTIONS, expired: { type: "boolean" } } });
   if (positionals.length > 0 || values.expired === true && (values.repo !== void 0 || values["all-repos"] === true)) {
     throw new Refusal("usage: memory list [--repo <[host/]owner/repo> | --all-repos | --expired]", 2);
   }
@@ -9262,13 +9366,13 @@ ${fence(PROPOSALS_LABEL, renderExpiring(gone))}`);
   process.stdout.write(renderAll(items));
 }
 async function doctorCommand(args, data) {
-  const { values } = parseArgs({ args, options: { json: { type: "boolean" } } });
+  const { values } = parseArgs2({ args, options: { json: { type: "boolean" } } });
   const checks = await doctor(data, process.cwd(), currentConfigDir());
   process.stdout.write(renderChecks(checks, values.json === true));
   if (checks.some((c) => c.status === "fail")) process.exitCode = 1;
 }
 async function exportCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { markdown: { type: "string" }, to: { type: "string" }, ...REACH_OPTIONS } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { markdown: { type: "string" }, to: { type: "string" }, ...REACH_OPTIONS } });
   if (values.to !== void 0) {
     if (values.to !== "scf" || values.markdown !== void 0 || positionals.length > 0) throw new Refusal("usage: memory export --to scf [--repo <[host/]owner/repo> | --all-repos]", 2);
     const config2 = setUp(data);
@@ -9335,7 +9439,7 @@ async function scfImport(config, data, cwd) {
   console.log(`from SCF for tenant ${set.tenant}: ${r.approved} approved, ${r.rejected} rejected, ${r.held} held, ${r.helped} helped, ${r.wrong} wrong`);
 }
 function reportCommand(args, data) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { tenant: { type: "string" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { tenant: { type: "string" } } });
   if (positionals.length > 0) throw new Refusal("usage: memory report [--tenant <name>]", 2);
   const bound = setUp(data).configs[currentConfigDir()] ?? [];
   if (values.tenant !== void 0 && !bound.includes(values.tenant)) throw new Refusal(`tenant ${values.tenant} is not bound to this Claude Code config`);
@@ -9355,7 +9459,7 @@ function reportCommand(args, data) {
   else process.stdout.write(out.join(""));
 }
 async function importCommand(args, data) {
-  const { values } = parseArgs({ args, options: { "dry-run": { type: "boolean" }, linear: { type: "string" }, workspace: { type: "string" }, project: { type: "string" }, tenant: { type: "string" }, repo: { type: "string" }, confirm: { type: "boolean" }, orbit: { type: "boolean" }, scf: { type: "boolean" }, shared: { type: "boolean" } } });
+  const { values } = parseArgs2({ args, options: { "dry-run": { type: "boolean" }, linear: { type: "string" }, workspace: { type: "string" }, project: { type: "string" }, tenant: { type: "string" }, repo: { type: "string" }, confirm: { type: "boolean" }, orbit: { type: "boolean" }, scf: { type: "boolean" }, shared: { type: "boolean" } } });
   if (values.linear !== void 0) {
     const config2 = setUp(data);
     const ctx = resolveContext(process.cwd(), config2, currentConfigDir());
@@ -9396,7 +9500,7 @@ function openEdits(data, context) {
   return out;
 }
 function review(args, data, cwd) {
-  const { values } = parseArgs({ args, options: { json: { type: "boolean" } }, strict: true, allowPositionals: false });
+  const { values } = parseArgs2({ args, options: { json: { type: "boolean" } }, strict: true, allowPositionals: false });
   const all = [];
   const held2 = [];
   const context = resolveContext(cwd, setUp(data), currentConfigDir());
@@ -9457,7 +9561,7 @@ function pinSaid(id, done) {
   return done === "already" ? `${id} is already pinned` : `pinned ${id}: it does not expire until memory unpin ${id}`;
 }
 function expiryCommand(args, data, cwd, verb) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length === 0 || verb !== "renew" && positionals.length !== 1) throw new Refusal(verb === "renew" ? "give one or more item ids" : "give one item id", 2);
   const stores2 = proposalStores(data, resolveContext(cwd, setUp(data), currentConfigDir()));
   for (const id of positionals) {
@@ -9483,7 +9587,7 @@ function expiryCommand(args, data, cwd, verb) {
   }
 }
 function conflictsCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { confirm: { type: "boolean" }, "yes-non-interactive": { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { confirm: { type: "boolean" }, "yes-non-interactive": { type: "boolean" } } });
   const [verb, id, ...extra] = positionals;
   if (verb !== void 0 && (verb !== "apply" && verb !== "reject" || id === void 0 || extra.length > 0)) {
     throw new Refusal("usage: memory conflicts [apply <id> [--confirm [--yes-non-interactive]] | reject <id>]", 2);
@@ -9537,7 +9641,7 @@ function ownerTerminal(yes, refused) {
   }
 }
 function promoteCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { propose: { type: "boolean" }, apply: { type: "string" }, reject: { type: "string" }, "yes-non-interactive": { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { propose: { type: "boolean" }, apply: { type: "string" }, reject: { type: "string" }, "yes-non-interactive": { type: "boolean" } } });
   const modes = [values.propose === true, values.apply !== void 0, values.reject !== void 0].filter(Boolean).length;
   if (positionals.length > 0 || modes > 1 || values["yes-non-interactive"] === true && values.apply === void 0) {
     throw new Refusal("usage: memory promote [--propose | --apply <id> [--yes-non-interactive] | --reject <id>]", 2);
@@ -9582,7 +9686,7 @@ function promoteCommand(args, data, cwd) {
   }
 }
 function shareCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { "dry-run": { type: "boolean" }, "yes-non-interactive": { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { "dry-run": { type: "boolean" }, "yes-non-interactive": { type: "boolean" } } });
   if (positionals.length > 0) throw new Refusal("usage: memory share [--dry-run] [--yes-non-interactive]", 2);
   const config = setUp(data);
   const context = resolveContext(cwd, config, currentConfigDir());
@@ -9602,13 +9706,13 @@ function shareCommand(args, data, cwd) {
 }
 var realpathOrSelf = (path) => {
   try {
-    return realpathSync7(path);
+    return realpathSync8(path);
   } catch {
     return path;
   }
 };
 function uiCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, "yes-non-interactive": { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, "yes-non-interactive": { type: "boolean" } } });
   if (positionals.length > 0) throw new Refusal("usage: memory ui [--port <n>] [--yes-non-interactive]", 2);
   if (values.host !== void 0 && values.host !== UI_HOST) throw new Refusal(`memory ui binds ${UI_HOST} only; --host ${values.host} is refused`, 2);
   const port = values.port === void 0 ? 0 : Number(values.port);
@@ -9618,7 +9722,7 @@ function uiCommand(args, data, cwd) {
   serveUi(data, cwd, port);
 }
 async function decideCommand(args, data, cwd, decision) {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseArgs2({
     args,
     allowPositionals: true,
     options: decision === "approve" ? { scope: { type: "string" } } : { reason: { type: "string" } }
@@ -9633,7 +9737,7 @@ async function decideCommand(args, data, cwd, decision) {
   console.log(done);
 }
 function relatedCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { depth: { type: "string" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { depth: { type: "string" } } });
   if (positionals.length !== 1) throw new Refusal("give one path or symbol", 2);
   if (values.depth !== void 0 && !/^\d+$/.test(values.depth)) throw new Refusal("--depth takes a whole number", 2);
   const target = relatedTarget(cwd, positionals[0]);
@@ -9645,7 +9749,7 @@ function relatedCommand(args, data, cwd) {
   else process.stdout.write(out);
 }
 function routeCommand(args, data) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length === 0) throw new Refusal("give the task, after --", 2);
   const config = setUp(data);
   if (config.recallOff !== void 0) return void console.error(`Recall is off: ${config.recallOff.reason}. Run memory init --recall on to turn it on.`);
@@ -9656,7 +9760,7 @@ function routeCommand(args, data) {
   else process.stdout.write(out);
 }
 function outcomeCommand(args, data) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { cost: { type: "string", default: "0" }, source: { type: "string" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { cost: { type: "string", default: "0" }, source: { type: "string" } } });
   const [id, outcome] = positionals;
   if (positionals.length !== 2 || !OUTCOMES.includes(outcome)) throw new Refusal(`usage: memory outcome <id> ${OUTCOMES.join("|")} [--cost <n>] [--source <run>]`, 2);
   const cost = Number(values.cost);
@@ -9676,7 +9780,7 @@ function outcomeCommand(args, data) {
   console.log(done === "already" ? `already recorded: ${source} has an outcome on ${id}; nothing changed` : `recorded ${outcome} for ${id}${cost > 0 ? `, cost ${cost}` : ""}`);
 }
 function closeCommand(args, data, cwd) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length !== 1) throw new Refusal("give one open question id", 2);
   for (const { file } of proposalStores(data, resolveContext(cwd, setUp(data), currentConfigDir()))) {
     const db = openStore(file, false);
@@ -9690,7 +9794,7 @@ function closeCommand(args, data, cwd) {
   throw new Refusal(`no active open question ${positionals[0]} here; a proposed one is decided with memory approve or memory reject`);
 }
 function undoCommand(args, data, cwd) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length !== 1) throw new Refusal("give one audit id", 2);
   for (const { file } of proposalStores(data, resolveContext(cwd, setUp(data), currentConfigDir()))) {
     const db = openStore(file, false);
@@ -9705,7 +9809,7 @@ function undoCommand(args, data, cwd) {
   throw new Refusal(`nothing to undo for ${positionals[0]}: it is not a merge, supersession or renew here, or it was already undone`);
 }
 function recheckCommand(args, data, cwd) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length > 1) throw new Refusal("give at most one item id", 2);
   const id = positionals[0];
   const config = setUp(data);
@@ -9724,7 +9828,7 @@ function recheckCommand(args, data, cwd) {
   }
 }
 async function recallCommand(args, data, cwd) {
-  const { values } = parseArgs({
+  const { values } = parseArgs2({
     args,
     options: { diff: { type: "string" }, orbit: { type: "boolean" }, path: { type: "string", multiple: true }, fingerprint: { type: "string", multiple: true }, check: { type: "string", multiple: true }, "max-tokens": { type: "string" } }
   });
@@ -9794,7 +9898,7 @@ function correctionsCommand(data, cwd) {
   }
 }
 function seedCommand(args, data, cwd) {
-  const { values } = parseArgs({ args, options: { git: { type: "boolean" }, since: { type: "string" }, "dry-run": { type: "boolean" } } });
+  const { values } = parseArgs2({ args, options: { git: { type: "boolean" }, since: { type: "string" }, "dry-run": { type: "boolean" } } });
   if (values.git !== true) throw new Refusal("memory seed needs --git: commit history is the only source it reads", 2);
   const config = setUp(data);
   if (!covers(config, "seed")) throw new Refusal("your consent does not cover reading commit history yet; run memory init and confirm the plan");
@@ -9858,7 +9962,7 @@ function agentInput(data, args, via) {
   return null;
 }
 function hooksCommand(args) {
-  const { values } = parseArgs({ args, options: { agent: { type: "string" } } });
+  const { values } = parseArgs2({ args, options: { agent: { type: "string" } } });
   if (values.agent !== CODEX) throw new Refusal("name the agent: memory hooks --agent codex", 2);
   const command = (name, timeout) => ({ type: "command", command: `node ${JSON.stringify(process.argv[1])} ${name}`, timeout });
   const hooks = {
@@ -10002,7 +10106,7 @@ function preCompactHook(data) {
 }
 var LOG_LOCK_PURGE_MS = 1e4;
 async function captureCommand(args, data) {
-  const { values } = parseArgs({ args, options: { foreground: { type: "boolean" }, cost: { type: "boolean" }, since: { type: "string" } } });
+  const { values } = parseArgs2({ args, options: { foreground: { type: "boolean" }, cost: { type: "boolean" }, since: { type: "string" } } });
   if (values.cost === true || values.since !== void 0) {
     if (values.cost !== true || values.foreground === true) throw new Refusal("usage: memory capture --cost [--since <YYYY-MM-DD>]", 2);
     if (values.since !== void 0 && !/^\d{4}-\d{2}-\d{2}$/.test(values.since)) throw new Refusal("--since takes a date as YYYY-MM-DD", 2);
@@ -10067,7 +10171,7 @@ function pruneLog(data, files, before) {
   if (done === void 0) throw new Refusal("the injection log is busy; run the same purge again to remove its lines");
 }
 function purge(args, data, cwd) {
-  const { values } = parseArgs({
+  const { values } = parseArgs2({
     args,
     options: {
       tenant: { type: "string" },
@@ -10111,7 +10215,7 @@ function purge(args, data, cwd) {
   const files = tenants.map((t) => tenantFile(data, t));
   if (values.all === true || days2 !== void 0 || values.item !== void 0 || values.source !== void 0 || repository !== void 0) files.push(personFile(data));
   const report = {};
-  const total = { items: 0, evidence: 0, returnedToProposed: 0, returnedToProposedIds: [], checks: [], episodes: 0, episodesByRepository: {}, episodesNotAttributable: 0 };
+  const total = { items: 0, evidence: 0, returnedToProposed: 0, returnedToProposedIds: [], checks: [], episodes: 0, handoffs: 0, episodesByRepository: {}, episodesNotAttributable: 0 };
   const keptNotAttributable = [];
   const residue = [];
   for (const file of files) {
@@ -10126,6 +10230,7 @@ function purge(args, data, cwd) {
       total.returnedToProposedIds.push(...r.returnedToProposedIds);
       total.checks.push(...r.checks);
       total.episodes += r.episodes;
+      total.handoffs += r.handoffs;
       total.episodesNotAttributable += r.episodesNotAttributable;
       for (const [repo, n] of Object.entries(r.episodesByRepository)) total.episodesByRepository[repo] = (total.episodesByRepository[repo] ?? 0) + n;
       if (repository !== void 0 && r.episodesNotAttributable > 0 && file !== personFile(data)) {
@@ -10157,7 +10262,7 @@ function input(file, parse) {
   }
 }
 async function evalCommand(args, data) {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseArgs2({
     args,
     allowPositionals: true,
     options: {
@@ -10317,6 +10422,8 @@ async function main(argv) {
       return transcriptHook(data);
     case "pre-compact":
       return preCompactHook(data);
+    case "handoff":
+      return void console.log(handoff(rest, data, setUp(data), process.cwd()));
     case "evidence":
       if (rest.length !== 1) throw new Refusal("give one item id", 2);
       return void console.log(captureEvidence(data, setUp(data), process.cwd(), rest[0]));

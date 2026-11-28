@@ -77,6 +77,7 @@ export const HIDDEN = '\uE000';
 
 /** Where the private-span scan stands: the nesting depth, and a possible start of a tag cut off at the end of the last piece. */
 interface Spans {
+  sawTag?: boolean;
   depth: number;
   held: string;
 }
@@ -93,6 +94,7 @@ function hidePrivate(text: string, state: Spans): string {
   let out = '';
   let last = 0;
   for (const m of s.matchAll(/<(\/?)private>/gi)) {
+    state.sawTag = true;
     if (state.depth === 0) out += s.slice(last, m.index);
     if (m[1] === '') {
       if (state.depth === 0) out += HIDDEN;
@@ -170,7 +172,7 @@ function* writtenStrings(row: string): Generator<{ path: (string | number)[]; te
  */
 export function hidePrivateRecords(raw: string): (Record<string, any> | null)[] {
   const state: Spans = { depth: 0, held: '' };
-  return raw.split('\n').map((row) => {
+  const records = raw.split('\n').map((row) => {
     let o: unknown;
     try {
       o = JSON.parse(row);
@@ -186,6 +188,14 @@ export function hidePrivateRecords(raw: string): (Record<string, any> | null)[] 
       if (typeof at === 'object' && at !== null) at[t.path.at(-1)!] = visible;
     }
     return typeof o === 'object' && o !== null ? (o as Record<string, any>) : null;
+  });
+  if (state.sawTag) return records;
+  // Without a tag, preserve literal angle brackets in the record where they were written.
+  return raw.split('\n').map(row => {
+    try {
+      const value = JSON.parse(row);
+      return value && typeof value === 'object' ? value : null;
+    } catch { return null; }
   });
 }
 

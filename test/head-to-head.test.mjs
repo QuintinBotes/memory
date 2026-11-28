@@ -322,3 +322,15 @@ test('the wire carries both as-of dates and paths without exposing grading keys'
   assert.deepEqual(messages.filter(m=>m.question === q.question).map(m=>[m.asOf,m.path]),[[q.asOf,q.path],['2026-02-20',q.path]]);
   assert.ok(messages.find(m => m.op === 'ingest').evidence.every(e => !('key' in e)));
 });
+
+test('the simulated startup index respects its byte limit before reaching 200 multibyte lines', () => {
+  const { base } = sandbox();
+  const file = join(base,'wide.json');
+  writeFileSync(file,JSON.stringify({tenant:'acme',repository:'acme/api',evidence:[
+    {id:'large',at:'2026-01-01',kind:'lesson',statement:'茶'.repeat(8600),key:'fixture padding'},
+    {id:'target',at:'2026-01-02',kind:'decision',statement:'Use cobalt fixtures',key:'cobalt fixtures'}
+  ],events:[{id:'q',at:'2026-03-01',kind:'decision',question:'Which fixtures?',answers:['target']}]}));
+  const r = headToHead(['--since','2026-02-01'],{history:file});
+  assert.equal(r.row('auto-memory','single-fact').recall_at_5,0);
+  assert.equal(r.row('whole-history','single-fact').recall_at_5,1);
+});

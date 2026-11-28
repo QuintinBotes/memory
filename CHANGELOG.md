@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Save and retrieve a 48-hour worktree handoff and guard updates with its revision (#167).
+
 - Automatic capture can extract decisions with an explicitly selected local Ollama model (#166).
 
 - Parity replay sends equal dated queries, withholds grading keys and distinguishes measured products from simulated or unavailable results (#165).

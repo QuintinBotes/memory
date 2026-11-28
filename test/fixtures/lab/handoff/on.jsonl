@@ -1,0 +1,2 @@
+{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write", "input": {"file_path": "reconciliation.txt", "content": "reconciled\n"}}]}}
+{"type": "result", "num_turns": 1, "modelUsage": {"fixture": {"inputTokens": 100}}}

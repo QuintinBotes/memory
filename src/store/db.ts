@@ -345,6 +345,10 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     revision TEXT NOT NULL, source TEXT NOT NULL, evidence_id TEXT REFERENCES evidence(id) ON DELETE SET NULL,
     PRIMARY KEY (repo,workspace,project,record), UNIQUE(repo,workspace,project,source)
   );`,
+  `CREATE TABLE IF NOT EXISTS handoffs (
+    repository TEXT NOT NULL, worktree TEXT NOT NULL, revision TEXT NOT NULL, at TEXT NOT NULL, expires TEXT NOT NULL,
+    head TEXT NOT NULL, goal TEXT NOT NULL, completed TEXT NOT NULL, next TEXT NOT NULL, PRIMARY KEY(repository,worktree)
+  );`,
 ];
 const SECURE_DELETE = 6;
 

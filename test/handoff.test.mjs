@@ -1,0 +1,35 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {setup,run,commit,runAsync} from './helpers.mjs';
+
+test('worktree handoffs expire, need a revision to replace and disappear on purge', async () => {
+  const s=setup();
+  const opts={cwd:s.acmeApi,data:s.data,config:s.configA};
+  const cmd=(args,cwd=s.acmeApi)=>run(['handoff',...args],{...opts,cwd});
+  const save=['save','--goal','Migrate ledger','--done','Schema check passed','--next','Run reconciliation'];
+  const results=await Promise.all([runAsync(['handoff',...save],opts),runAsync(['handoff',...save],opts)]);
+  assert.equal(results.filter(r=>r.status===0).length,1);
+  const current=cmd(['read']).stdout;
+  assert.match(current,/Run reconciliation/);
+  const revision=/revision ([0-9a-f-]+)/.exec(current)[1];
+  const other=join(s.base,'other-tree');
+  execFileSync('git',['worktree','add','--detach',other],{cwd:s.acmeApi,stdio:'ignore'});
+  assert.doesNotMatch(cmd(['read'],other).stdout,/Migrate ledger/);
+  assert.doesNotMatch(cmd(['read'],s.betaWeb).stdout,/Migrate ledger/);
+  commit(s.acmeApi,{'extra':'change'});
+  assert.match(cmd(['read']).stdout,/HEAD has moved/);
+  assert.notEqual(cmd([...save,'--replace','old']).status,0);
+  assert.equal(cmd([...save,'--replace',revision]).status,0);
+  assert.equal(run(['purge','--repo','acme/api','--confirm'],opts).status,0);
+  assert.doesNotMatch(cmd(['read']).stdout,/Migrate ledger/);
+  assert.equal(cmd(save).status,0);
+  const db=new DatabaseSync(join(s.data,'tenants/acme.sqlite'));
+  db.exec("UPDATE handoffs SET expires='2000-01-01'"); db.close();
+  assert.doesNotMatch(cmd(['read']).stdout,/Migrate ledger/);
+  assert.equal(cmd(save).status,0);
+  assert.equal(cmd(['clear']).status,0);
+  assert.doesNotMatch(cmd(['read']).stdout,/Migrate ledger/);
+});

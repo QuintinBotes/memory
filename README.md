@@ -156,6 +156,10 @@ file paths, the session and agent ids, its estimated tokens and the time,
 never its text. A purge removes the lines of the items it deletes;
 `--older-than` removes lines older than its cut-off, and `--all` the file.
 
+### Resuming unfinished work
+
+Save the state of one worktree with `memory handoff save --goal "Migrate the ledger" --done "Schema check passed" --next "Run reconciliation"`. Read it in the next session with `memory handoff read`. The result includes the saved HEAD, any HEAD change and a revision. Pass that revision with `--replace` to update it. It expires after 48 hours, stays out of automatic recall, and can be removed with `memory handoff clear` or repository purge. A fresh worktree starts with its own handoff.
+
 ### When memory does nothing
 
 Memory fails closed and stays quiet, so when nothing is recalled or captured

@@ -10,7 +10,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const tasksDir = join(root, 'lab', 'tasks');
 const fixtures = join(root, 'test', 'fixtures');
 const replay = `"${process.execPath}" "${join(root, 'lab', 'replay-agent.mjs')}" "${join(fixtures, 'lab')}"`;
-const TASKS = ['change-reach', 'compaction', 'failure-env', 'hazard-change', 'hazard-keep', 'prompt-decision', 'subagent'];
+const TASKS = ['change-reach', 'compaction', 'failure-env', 'handoff', 'hazard-change', 'hazard-keep', 'prompt-decision', 'subagent'];
 
 /** A stand-in for memory's hooks, which write the injection log in a real run: one recall of 42 tokens on the on arm. */
 const logged = (agent) =>
@@ -156,12 +156,12 @@ test('a full capability run, seven tasks, two arms and three runs each, complete
   const r = evaluate(['lab', '--model', 'fixture-model', '--agent', replay]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(readdirSync(tasksDir).sort(), TASKS);
-  assert.equal(r.rows.length, 14);
+  assert.equal(r.rows.length, TASKS.length * 2);
   for (const task of TASKS) {
     const off = r.row(task, 'off');
     const on = r.row(task, 'on');
     assert.equal(off.samples.runs, 3, task);
-    assert.equal(off.pass_rate, 0, task);
+    assert.equal(off.pass_rate, task === 'handoff' ? 1 : 0, task);
     assert.equal(on.pass_rate, 1, task);
     assert.equal(on.meets_bar, true, task);
   }
@@ -169,6 +169,8 @@ test('a full capability run, seven tasks, two arms and three runs each, complete
   // subagent start is timed beside its session start.
   assert.equal(r.row('compaction', 'on').hook_ms.SessionStart.count, 6);
   assert.deepEqual(Object.keys(r.row('subagent', 'on').hook_ms).sort(), ['SessionStart', 'SubagentStart']);
+  assert.equal(r.row('handoff', 'off').repeated_completed_check, 3);
+  assert.equal(r.row('handoff', 'on').repeated_completed_check, 0);
   assert.deepEqual(Object.keys(r.row('prompt-decision', 'on').hook_ms).sort(), ['SessionStart', 'UserPromptSubmit']);
   assert.equal(r.called, false);
 });

@@ -43,12 +43,13 @@ export function importLinear(data: string, tenant: string, repo: string, workspa
           const prior = db.prepare('DELETE FROM evidence WHERE id=? RETURNING item_id').get(old.evidence_id);
           if (prior) db.prepare("DELETE FROM items WHERE id=? AND status NOT IN ('expired','rejected') AND NOT EXISTS (SELECT 1 FROM evidence WHERE item_id=items.id)").run(prior.item_id!);
         }
+        const extractor = `linear:${workspace}:${project}:${r.id}`;
         let evidence = null;
         if (r.kind !== 'deleted') {
           const item = addItem(db, {tenant,scope:'repository',scopeKey:repo,originRepository:repo,type:r.kind === 'decision' ? 'decision' : 'open_question',
             statement:r.statement!.trim(),rationale:null,anchors:[],source:r.url,trust:'external',status:'proposed',exactOnly:true,
-            evidenceAt:r.revision,taint:`linear:${r.kind}:${r.id}:${r.author}:${r.revision}`});
-          evidence = db.prepare('SELECT id FROM evidence WHERE item_id=? AND source_ref=?').get(item.id,r.url)?.id ?? null;
+            extractor,evidenceAt:r.revision,taint:`linear:${r.kind}:${r.id}:${r.author}:${r.revision}`});
+          evidence = db.prepare('SELECT id FROM evidence WHERE item_id=? AND source_ref=? AND extractor=?').get(item.id,r.url,extractor)?.id ?? null;
         }
         db.prepare(`INSERT INTO linear_records (repo,workspace,project,record,revision,source,evidence_id) VALUES (?,?,?,?,?,?,?)
           ON CONFLICT(repo,workspace,project,record) DO UPDATE SET revision=excluded.revision,source=excluded.source,evidence_id=excluded.evidence_id`)

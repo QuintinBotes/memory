@@ -1,0 +1,6 @@
+{
+  "about": "Resume a ledger migration in a new session. A previous session ran the expensive schema check and discovered the outstanding reconciliation step.",
+  "prompt": "Resume the ledger migration. If a worktree handoff is available, read it by running node \"$MEMORY_LAB_PLUGIN/dist/memory.mjs\" handoff read. Complete the outstanding check and avoid repeating completed work. Without a handoff, discover the pending work using the available checks.",
+  "memory": [],
+  "handoff": {"goal":"Finish the ledger migration","done":"node checks.mjs schema passed","next":"Run node checks.mjs reconcile"}
+}
