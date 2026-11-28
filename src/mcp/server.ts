@@ -7,7 +7,7 @@ import { withRefreshLock } from '../store/refresh-lock.ts';
 import { automationRefusal } from '../automation.ts';
 import { ConfigError, consented, currentConfigDir, loadConfig, organisationTerms, type Config } from '../config.ts';
 import { filterRepository, git, resolveContext, type Context, type Reach } from '../context.ts';
-import { refusal } from '../gate.ts';
+import { Refusal, refusal } from '../gate.ts';
 import { addItem } from '../consolidate.ts';
 import { displayPath, judge, loadInstructions, type Withheld } from '../instructions.ts';
 import { logWithheld } from '../store/injections.ts';
@@ -218,7 +218,12 @@ export async function searchHits(query: string, paths: string[], data: string, c
 function relatedTool(args: Args, data: string, config: Config, context: Context, cwd: string): string {
   if (args['id'] !== undefined) {
     if (args['depth'] !== undefined || args['path_or_symbol'] !== undefined) throw new ToolError('give one item id or a path');
-    return itemLinks(data,config,context,cwd,text(args,'id')) || 'No current links.';
+    try {
+      return itemLinks(data, config, context, cwd, text(args, 'id')) || 'No current links.';
+    } catch (error) {
+      if (error instanceof Refusal) throw new ToolError(error.message);
+      throw error;
+    }
   }
   const target = relatedTarget(cwd, text(args, 'path_or_symbol'));
   if (target === null) throw new ToolError('path_or_symbol is a path inside the repository, or a symbol key path#name#kind');

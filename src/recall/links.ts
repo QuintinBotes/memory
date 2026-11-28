@@ -48,8 +48,8 @@ export function itemLinks(data: string, config: Config, context: Context, cwd: s
       };
       if (edit) {
         if (edit.remove) {
-          db.prepare('DELETE FROM item_links WHERE repository=? AND src=? AND dst=?').run(repository,id,edit.to);
-          return 'Link removed.';
+          const { changes } = db.prepare('DELETE FROM item_links WHERE repository=? AND src=? AND dst=?').run(repository, id, edit.to);
+          return changes ? 'Link removed.' : 'No such link.';
         }
         if (id === edit.to || !visible(id) || !visible(edit.to)) throw new Refusal('give two distinct approved and current repository items');
         db.prepare('INSERT OR IGNORE INTO item_links (repository,src,dst) VALUES (?,?,?)').run(repository,id,edit.to);
@@ -73,7 +73,7 @@ export function itemLinks(data: string, config: Config, context: Context, cwd: s
       }
       return output;
     }));
-    if (result === undefined && edit) throw new Refusal('repository citations are being refreshed; retry the link change');
-    return result ?? '';
+    if (result === undefined) throw new Refusal('repository citations are being refreshed; retry the link operation');
+    return result;
   } finally { db.close(); }
 }

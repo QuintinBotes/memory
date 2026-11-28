@@ -4038,8 +4038,8 @@ function itemLinks(data, config, context, cwd, id, edit2) {
       };
       if (edit2) {
         if (edit2.remove) {
-          db.prepare("DELETE FROM item_links WHERE repository=? AND src=? AND dst=?").run(repository, id, edit2.to);
-          return "Link removed.";
+          const { changes } = db.prepare("DELETE FROM item_links WHERE repository=? AND src=? AND dst=?").run(repository, id, edit2.to);
+          return changes ? "Link removed." : "No such link.";
         }
         if (id === edit2.to || !visible2(id) || !visible2(edit2.to)) throw new Refusal("give two distinct approved and current repository items");
         db.prepare("INSERT OR IGNORE INTO item_links (repository,src,dst) VALUES (?,?,?)").run(repository, id, edit2.to);
@@ -4063,8 +4063,8 @@ function itemLinks(data, config, context, cwd, id, edit2) {
       }
       return output;
     }));
-    if (result === void 0 && edit2) throw new Refusal("repository citations are being refreshed; retry the link change");
-    return result ?? "";
+    if (result === void 0) throw new Refusal("repository citations are being refreshed; retry the link operation");
+    return result;
   } finally {
     db.close();
   }
@@ -4303,7 +4303,12 @@ async function searchHits(query, paths, data, config, context, cwd, session, rea
 function relatedTool(args, data, config, context, cwd) {
   if (args["id"] !== void 0) {
     if (args["depth"] !== void 0 || args["path_or_symbol"] !== void 0) throw new ToolError("give one item id or a path");
-    return itemLinks(data, config, context, cwd, text2(args, "id")) || "No current links.";
+    try {
+      return itemLinks(data, config, context, cwd, text2(args, "id")) || "No current links.";
+    } catch (error) {
+      if (error instanceof Refusal) throw new ToolError(error.message);
+      throw error;
+    }
   }
   const target = relatedTarget(cwd, text2(args, "path_or_symbol"));
   if (target === null) throw new ToolError("path_or_symbol is a path inside the repository, or a symbol key path#name#kind");

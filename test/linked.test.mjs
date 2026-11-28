@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
+import {readFileSync, writeFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {setup,remember,tools,run,commit,tokens} from './helpers.mjs';
 
@@ -40,4 +41,27 @@ test('follow an approved dependency in either direction across unrelated files',
   const db=new DatabaseSync(join(s.data,'tenants/acme.sqlite'));
   assert.equal(db.prepare('SELECT count(*) n FROM item_links').get().n,0);
   db.close();
+});
+
+
+test('link operations distinguish an absent link, a busy refresh and missing consent', () => {
+  const s = setup();
+  const options = {cwd: s.acmeApi, config: s.configA, data: s.data};
+  const saved = remember(s.acmeApi, s.data, s.configA, 'The ledger stores integer cents.');
+  const id = saved.stdout.match(/m-[a-f0-9]+/)[0];
+  assert.match(run(['unlink', id, 'depends-on', 'missing'], options).stdout, /No such link/);
+
+  const related = () => tools(s.acmeApi, s.data, s.configA, [['memory_related', {id}]])[0];
+  writeFileSync(join(s.data, 'tenants', 'acme.sqlite.refresh.lock'), String(process.pid));
+  const busy = related();
+  assert.equal(busy.isError, true);
+  assert.match(busy.text, /refresh.*retry/i);
+
+  const file = join(s.data, 'config.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  config.consent.version = 17;
+  writeFileSync(file, JSON.stringify(config));
+  const consent = related();
+  assert.equal(consent.isError, true);
+  assert.match(consent.text, /memory init --confirm/);
 });
