@@ -27,7 +27,7 @@ const STOP_MIN_CHARS = 4_000;
 
 /** Whether this config lets capture run at all; the hook checks this before it spawns anything. */
 export const captureWanted = (config: Config | null): config is Config =>
-  consented(config) && covers(config, 'capture') && captureSettings(config).enabled;
+  consented(config) && covers(config, 'capture') && captureSettings(config).enabled && (captureSettings(config).model !== 'ollama' || covers(config,'localCapture'));
 
 /** Everything that must not leave the machine: credentials, emails, handles, webhook URLs, key headers. */
 export function scrub(text: string): string {
@@ -336,7 +336,7 @@ async function captureLocked(
   }
   const { saved, merged, queued } = kept;
   const usage = model.usage ?? { input: 0, output: 0 };
-  summarise(data, { session, agent, model: settings.model === 'haiku' ? settings.apiModel : settings.model, inputTokens: usage.input, outputTokens: usage.output, via: model.via, candidates: candidates.length, saved, merged });
+  summarise(data, { session, agent, model: settings.model === 'haiku' ? settings.apiModel : settings.model === 'ollama' ? settings.localModel : settings.model, inputTokens: usage.input, outputTokens: usage.output, via: model.via, candidates: candidates.length, saved, merged });
   commitWatermark(data, session, complete);
   return `captured ${saved} (${queued} quarantined), merged ${merged} as evidence`;
 }

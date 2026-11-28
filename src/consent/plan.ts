@@ -30,6 +30,7 @@ export const DATA_CATEGORIES = [
   { id: 'seed', since: 16, text: "When you run memory seed --git (never in a hook): the commit subjects, bodies, dates, author and committer names and changed file paths of this repository's history, the last 12 months unless --since says otherwise, are read with git log on this machine, skipping merge commits and bots' commits. A commit whose message gives a reason (a revert with a body, or words such as because, so that, must, never) gives one sentence of it, kept only when no credential, email, handle or committer's name was in it, as an agent-trusted proposal with the commit hash and date as its evidence and the commit's files that still exist as its anchors, waiting for your approval; at most 20 per run. Names and the rest of the message are not kept. With transcriptModel set and the transcriptModel category agreed, each such commit message is sent to that model only when it is on this machine, to rewrite the sentence using the message's own words. Nothing else is sent; before you agree to this plan, git log is not read" },
   { id: 'captureEvidence', since: 17, text: 'Captured decisions can keep a local transcript path, file identity, record range and digest in their tenant. The evidence command reopens only those redacted records on request. Purging the evidence removes its locator.' },
   { id: 'linear', since: 17, text: 'An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence.' },
+  { id: 'localCapture', since: 17, text: 'When automatic capture explicitly selects Ollama, the redacted transcript is sent only to the configured local model on loopback. It never falls back to a hosted model.' },
 ] as const;
 export const PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
 
@@ -68,7 +69,9 @@ export function buildConsentPlan(config: Config, storageLocation: string): Conse
     tenants: config.tenants,
     hosts: [...new Set(Object.values(config.tenants).flat().map(hostOf))].sort(),
     configs: config.configs,
-    dataCategories: DATA_CATEGORIES.map((c) => c.text),
+    dataCategories: DATA_CATEGORIES.map((c) => c.id === 'capture' && config.capture?.model === 'ollama'
+      ? `Automatic capture uses the local model ${config.capture.localModel} at ${config.capture.url ?? 'http://127.0.0.1:11434'} with redaction and private-span removal.`
+      : c.text),
     optIns: { ...config.optIns },
     automationSessions: config.automation === true,
     scfDestinations: Object.fromEntries(Object.entries(config.scf ?? {}).map(([tenant, { url }]) => [tenant, url])),

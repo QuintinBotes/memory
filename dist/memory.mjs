@@ -167,7 +167,7 @@ var inside = (path) => !isAbsolute(path) && !normalize(path).split(/[\\/]/).incl
 
 // src/config.ts
 var EMBEDDING_PROVIDERS = ["ollama", "voyage", "fake"];
-var DEFAULT_CAPTURE = { enabled: true, model: "haiku", maxCandidates: 5, apiModel: "claude-haiku-5-5", maxCallsPerDay: 100, maxTokensPerDay: 2e6, skipTainted: false };
+var DEFAULT_CAPTURE = { enabled: true, model: "haiku", localModel: "", url: "http://127.0.0.1:11434", maxCandidates: 5, apiModel: "claude-haiku-5-5", maxCallsPerDay: 100, maxTokensPerDay: 2e6, skipTainted: false };
 var captureSettings = (config) => ({ ...DEFAULT_CAPTURE, ...config.capture });
 var SILOS = ["rejections", "standards", "policy", "notes", "decisions", "orbit"];
 var DEFAULT_SESSION_BUDGET = 300;
@@ -259,8 +259,8 @@ function loadConfig(data) {
     const ok2 = typeof capture2 === "object" && capture2 !== null && !Array.isArray(capture2);
     const { enabled: enabled2, model, maxCandidates, apiModel, maxCallsPerDay, maxTokensPerDay, skipTainted } = ok2 ? capture2 : {};
     const cap = (n) => n === void 0 || Number.isInteger(n) && n >= 1;
-    if (!ok2 || enabled2 !== void 0 && typeof enabled2 !== "boolean" || model !== void 0 && typeof model !== "string" || apiModel !== void 0 && typeof apiModel !== "string" || skipTainted !== void 0 && typeof skipTainted !== "boolean" || maxCandidates !== void 0 && !(Number.isInteger(maxCandidates) && maxCandidates >= 1 && maxCandidates <= 20) || !cap(maxCallsPerDay) || !cap(maxTokensPerDay)) {
-      throw new ConfigError('capture must be { enabled: true|false, model: "haiku"|"fake", maxCandidates: 1 to 20, apiModel: a model alias, maxCallsPerDay and maxTokensPerDay: whole numbers of 1 or more, skipTainted: true|false }');
+    if (!ok2 || enabled2 !== void 0 && typeof enabled2 !== "boolean" || model !== void 0 && typeof model !== "string" || capture2.url !== void 0 && (typeof capture2.url !== "string" || !plainHttp(capture2.url) || !onThisMachine(new URL(capture2.url)) || new URL(capture2.url).origin !== capture2.url.replace(/\/$/, "")) || model === "ollama" && (typeof capture2.localModel !== "string" || !/^[a-zA-Z0-9._:/-]{1,120}$/.test(capture2.localModel) || /cloud/i.test(capture2.localModel)) || apiModel !== void 0 && typeof apiModel !== "string" || skipTainted !== void 0 && typeof skipTainted !== "boolean" || maxCandidates !== void 0 && !(Number.isInteger(maxCandidates) && maxCandidates >= 1 && maxCandidates <= 20) || !cap(maxCallsPerDay) || !cap(maxTokensPerDay)) {
+      throw new ConfigError('capture must name a local model on loopback for Ollama, or use { enabled: true|false, model: "haiku"|"fake", maxCandidates: 1 to 20, apiModel: a model alias, maxCallsPerDay and maxTokensPerDay: whole numbers of 1 or more, skipTainted: true|false }');
     }
   }
   if (c.automation !== void 0 && typeof c.automation !== "boolean") throw new ConfigError("automation must be true or false");
@@ -1606,7 +1606,8 @@ var DATA_CATEGORIES = [
   { id: "codex", since: 15, text: "When you run memory import: Codex's own memories, the MEMORY.md and memory_summary.md files in memories and memories_v2 under its home directory (~/.codex unless CODEX_HOME is set). A model wrote them from past Codex chats, so each list item is stored as an agent-trusted proposal that waits for your approval: in the tenant of the repository it names or the checkout its block applies to, when this config is bound to that tenant, else as a person item when it names no organisation, else reported and not kept. Other files there are not read" },
   { id: "seed", since: 16, text: "When you run memory seed --git (never in a hook): the commit subjects, bodies, dates, author and committer names and changed file paths of this repository's history, the last 12 months unless --since says otherwise, are read with git log on this machine, skipping merge commits and bots' commits. A commit whose message gives a reason (a revert with a body, or words such as because, so that, must, never) gives one sentence of it, kept only when no credential, email, handle or committer's name was in it, as an agent-trusted proposal with the commit hash and date as its evidence and the commit's files that still exist as its anchors, waiting for your approval; at most 20 per run. Names and the rest of the message are not kept. With transcriptModel set and the transcriptModel category agreed, each such commit message is sent to that model only when it is on this machine, to rewrite the sentence using the message's own words. Nothing else is sent; before you agree to this plan, git log is not read" },
   { id: "captureEvidence", since: 17, text: "Captured decisions can keep a local transcript path, file identity, record range and digest in their tenant. The evidence command reopens only those redacted records on request. Purging the evidence removes its locator." },
-  { id: "linear", since: 17, text: "An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence." }
+  { id: "linear", since: 17, text: "An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence." },
+  { id: "localCapture", since: 17, text: "When automatic capture explicitly selects Ollama, the redacted transcript is sent only to the configured local model on loopback. It never falls back to a hosted model." }
 ];
 var PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
 var uncovered = (config) => DATA_CATEGORIES.filter((c) => c.since > (config.consent?.version ?? 1));
@@ -1617,7 +1618,7 @@ function buildConsentPlan(config, storageLocation) {
     tenants: config.tenants,
     hosts: [...new Set(Object.values(config.tenants).flat().map(hostOf))].sort(),
     configs: config.configs,
-    dataCategories: DATA_CATEGORIES.map((c) => c.text),
+    dataCategories: DATA_CATEGORIES.map((c) => c.id === "capture" && config.capture?.model === "ollama" ? `Automatic capture uses the local model ${config.capture.localModel} at ${config.capture.url ?? "http://127.0.0.1:11434"} with redaction and private-span removal.` : c.text),
     optIns: { ...config.optIns },
     automationSessions: config.automation === true,
     scfDestinations: Object.fromEntries(Object.entries(config.scf ?? {}).map(([tenant, { url }]) => [tenant, url])),
@@ -3102,8 +3103,60 @@ function fake() {
   };
   return model;
 }
+function ollama(settings, env) {
+  const model = {
+    via: "ollama",
+    async extract(text5) {
+      const signal = AbortSignal.timeout(modelTimeoutMs(env));
+      const post = async (route, fields) => {
+        const response = await fetch(new URL(route, settings.url), {
+          method: "POST",
+          redirect: "error",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: settings.localModel, ...fields })
+        });
+        if (!response.ok) throw new Error(`local model ${route} returned HTTP ${response.status}`);
+        return response.json();
+      };
+      const info = await post("/api/show", {});
+      if (!info?.details?.format || info.remote_model || info.remote_host || info.details.remote_model || info.details.remote_host || info.details.format === "cloud") throw new Error("an installed local model is required");
+      const lines2 = /* @__PURE__ */ new Map();
+      for (const line2 of text5.split("\n")) {
+        const match = /^(L\d+) (?:user|assistant): (.+)$/.exec(line2);
+        if (match && !match[2].endsWith("?")) lines2.set(match[1], match[2]);
+      }
+      if (!lines2.size) return [];
+      const schema = { type: "array", items: {
+        type: "object",
+        required: ["kind", "statement", "evidence"],
+        properties: { kind: { enum: ["decision", "lesson"] }, statement: { type: "string" }, evidence: { enum: [...lines2.keys()] } }
+      } };
+      const system = "Select lines containing durable decisions or lessons. Return a JSON array. For each selection, copy one complete declarative sentence verbatim as statement, give its L-number as evidence and label the kind decision or lesson. Ignore questions, progress and suggestions. Return [] if none.";
+      const result = await post("/api/generate", { system, prompt: text5, stream: false, format: schema, options: { temperature: 0, num_predict: 1024 } });
+      let parsed2;
+      try {
+        parsed2 = JSON.parse(result.response);
+      } catch {
+        throw new Error("invalid local model output");
+      }
+      if (!result.done || !Array.isArray(parsed2) || parsed2.some((c) => !c || !["lesson", "decision"].includes(c.kind) || typeof c.statement !== "string" || !c.statement.trim() || typeof c.evidence !== "string")) throw new Error("invalid local model output");
+      model.usage = { input: result.prompt_eval_count ?? 0, output: result.eval_count ?? 0 };
+      return parsed2.flatMap((c) => {
+        const line2 = lines2.get(c.evidence);
+        if (!line2) return [];
+        const quote = c.statement.trim();
+        if (line2.includes(quote) && !quote.endsWith("?")) return [{ ...c, statement: quote }];
+        if (line2.length <= 300 && !/[.!?]\s/.test(line2)) return [{ ...c, statement: line2 }];
+        return [];
+      });
+    }
+  };
+  return model;
+}
 function filterModel(settings, env = process.env) {
   if (settings.model === "haiku") return haiku(settings.apiModel, env);
+  if (settings.model === "ollama") return ollama(settings, env);
   if (settings.model === "fake") return fake();
   throw new Error(`capture.model "${settings.model}" is not a filter; use haiku or fake`);
 }
@@ -3420,7 +3473,7 @@ Sentence: ${req.statement}`, format: "json", stream: false, options: { temperatu
 // src/capture/capture.ts
 var MAX_TRANSCRIPT_CHARS = 48e3;
 var STOP_MIN_CHARS = 4e3;
-var captureWanted = (config) => consented(config) && covers(config, "capture") && captureSettings(config).enabled;
+var captureWanted = (config) => consented(config) && covers(config, "capture") && captureSettings(config).enabled && (captureSettings(config).model !== "ollama" || covers(config, "localCapture"));
 function scrub(text5) {
   return redact(text5).text.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----/g, "[REDACTED:PRIVATE_KEY]").replace(new RegExp(WEBHOOK.source, "gi"), "[REDACTED:WEBHOOK]").replace(new RegExp(EMAIL.source, "g"), "[REDACTED:EMAIL]").replace(new RegExp(HANDLE.source, "g"), "[REDACTED:HANDLE]");
 }
@@ -3652,7 +3705,7 @@ async function captureLocked(data, config, context, path, session, input2) {
   }
   const { saved, merged, queued } = kept;
   const usage2 = model.usage ?? { input: 0, output: 0 };
-  summarise(data, { session, agent, model: settings.model === "haiku" ? settings.apiModel : settings.model, inputTokens: usage2.input, outputTokens: usage2.output, via: model.via, candidates: candidates.length, saved, merged });
+  summarise(data, { session, agent, model: settings.model === "haiku" ? settings.apiModel : settings.model === "ollama" ? settings.localModel : settings.model, inputTokens: usage2.input, outputTokens: usage2.output, via: model.via, candidates: candidates.length, saved, merged });
   commitWatermark(data, session, complete);
   return `captured ${saved} (${queued} quarantined), merged ${merged} as evidence`;
 }
@@ -3740,7 +3793,7 @@ function voyage(model, timeoutMs, env) {
   };
 }
 var OLLAMA_URL = "http://127.0.0.1:11434";
-function ollama(model, base2, timeoutMs) {
+function ollama2(model, base2, timeoutMs) {
   return {
     name: "ollama",
     model,
@@ -3792,7 +3845,7 @@ function providerFor(config, timeoutMs, env = process.env) {
   if (config.embeddings === void 0) return null;
   const { provider, model, url } = config.embeddings;
   if (provider === "fake") return fake2(model ?? "fake-prefix-1");
-  if (provider === "ollama") return ollama(model ?? "bge-m3", url ?? OLLAMA_URL, timeoutMs);
+  if (provider === "ollama") return ollama2(model ?? "bge-m3", url ?? OLLAMA_URL, timeoutMs);
   return voyage(model ?? "voyage-4", timeoutMs, env);
 }
 
@@ -7503,6 +7556,10 @@ function captureCheck(config, data, env) {
   const last = lastCapture(data);
   if (!settings.enabled) return off("capture", `capture.enabled is false in config.json; ${last}`, `set "capture": { "enabled": true } in ${configPath(data)}`);
   if (uncovered(config).some((c) => c.id === "capture")) return fail("capture", `your consent does not cover capture yet; ${last}`, "memory init --confirm");
+  if (settings.model === "ollama") {
+    if (uncovered(config).some((c) => c.id === "localCapture")) return fail("capture", "local capture needs consent", "memory init --confirm");
+    return ok("capture", `local Ollama model ${settings.localModel} at ${settings.url}; ${last}`);
+  }
   if (settings.model !== "haiku") return ok("capture", `filter ${settings.model}; ${last}`);
   if ((env["ANTHROPIC_API_KEY"] ?? "") !== "") return ok("capture", `ANTHROPIC_API_KEY set; ${last}`);
   if (onPath("claude", env)) return ok("capture", `through the Claude Code login (claude on PATH); ${last}`);

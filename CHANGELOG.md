@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Automatic capture can extract decisions with an explicitly selected local Ollama model (#166).
+
 - Parity replay sends equal dated queries, withholds grading keys and distinguishes measured products from simulated or unavailable results (#165).
 
 - Import a selected offline Linear decision export for review (#164).

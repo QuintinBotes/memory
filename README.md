@@ -816,6 +816,10 @@ file is never committed or pushed.
 
 ## Automatic capture
 
+For local extraction, install an Ollama model and configure `"capture": {"model":"ollama","localModel":"qwen2.5:0.5b","url":"http://127.0.0.1:11434"}`. Start Ollama with `OLLAMA_NO_CLOUD=1` and confirm the local capture category with `memory init --confirm`. Capture checks installed model metadata before sending text, rejects remote models and redirects, and keeps only words from a cited redacted record. Failed requests leave the records unread. The model, route and tokens appear in the capture log. Doctor shows the configured route.
+
+A synthetic smoke run used Ollama 0.40.19 and qwen2.5:0.5b. With a metadata record, an assistant question and an owner decision to store integer cents, both Claude and Codex returned the decision at L3. One statement and two evidence sources were retained, with zero unsupported statements. Foreground extraction including CLI startup took 3.2 and 3.1 seconds on the test machine. Hook dispatch took under one second. To repeat, put the same three records into each harness format and run `memory capture --foreground` with a SessionEnd hook payload on stdin.
+
 Run `memory evidence <item-id>` in the originating repository to inspect up to three redacted transcript records around a captured citation. After consent to plan 17, new line citations record the original file identity, range and digest locally. Old items and missing sources report unavailable. A rotated or changed excerpt cannot satisfy the citation. Disable capture to disable excerpt lookup. Source purge removes the locator.
 
 At Stop and SessionEnd a hook runs `memory capture`. It hands the work to a

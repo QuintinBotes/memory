@@ -818,3 +818,37 @@ test('Codex excerpts fail closed on a rotated transcript, an unbound repo and so
   assert.equal(run(['purge','--source',source,'--confirm'], {cwd:s.acmeApi,data:s.data,config:s.configA}).status,0);
   assert.match(read(), /unavailable/);
 });
+
+test('automatic Ollama capture keeps a cited decision and retries invalid output without sending private text', async t => {
+  const { createServer } = await import('node:http');
+  const bodies = [];
+  let answer = 'malformed answer';
+  let remote = false;
+  const server = createServer(async (req,res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    bodies.push(raw);
+    const body = req.url === '/api/show' ? {details:{format:'gguf'},remote_model:remote ? 'remote' : ''} :
+      {response:answer, prompt_eval_count:20,eval_count:10,done:true};
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify(body));
+  });
+  await new Promise((yes,no) => server.once('error',no).listen(0,'127.0.0.1',yes));
+  t.after(() => server.close());
+  const s = setup();
+  configure(s,{capture:{model:'ollama',localModel:'fixture:small',url:'http://127.0.0.1:'+server.address().port}});
+  const file = transcript(s,['<private>hidden fixture words</private>','DECISION: The ledger stores cents.']);
+  const runCapture = () => runAsync(['capture','--foreground'],{cwd:s.acmeApi,data:s.data,config:s.configA,
+    input:JSON.stringify({cwd:s.acmeApi,session_id:'local',transcript_path:file,hook_event_name:'SessionEnd'})});
+  assert.match((await runCapture()).stderr,/invalid.*output/i);
+  remote = true;
+  assert.match((await runCapture()).stderr,/local model/i);
+  remote = false;
+  answer = JSON.stringify([{kind:'decision',statement:'The ledger stores cents.',evidence:'L14'},
+    {kind:'decision',statement:'A made up answer.',evidence:'L99'}]);
+  assert.match((await runCapture()).stderr,/captured 1/);
+  assert.deepEqual(items(s).map(i=>i.statement),['The ledger stores cents.']);
+  assert.doesNotMatch(bodies.join(' '),/hidden fixture words/);
+  assert.match((await runCapture()).stderr,/nothing new/);
+  assert.match(run(['capture','--cost'],{cwd:s.acmeApi,data:s.data,config:s.configA}).stdout,/ollama/);
+});
