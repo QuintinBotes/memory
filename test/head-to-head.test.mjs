@@ -30,6 +30,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const off = process.env.DO_NOT_TRACK === '1' && (${JSON.stringify(name)} !== 'mem0' || process.env.MEM0_TELEMETRY === 'False');
     console.log(JSON.stringify({ telemetry: mode === 'telemetry-on' || !off ? 'on' : 'off' }));
   } else if (m.op === 'ingest') {
+    if (m.evidence.some(e => 'key' in e)) process.exit(3);
     held = m.evidence.filter((e) => e.kind !== 'code-change').map((e) => e.statement);
     console.log(JSON.stringify({ ok: true }));
   } else if (m.op === 'answer') {
@@ -218,10 +219,11 @@ test('the verdict checks memory against the best alternative on each bar and nam
   assert.equal(r.status, 0, r.stderr);
   const checks = Object.fromEntries(r.verdict.checks.map((c) => [c.bar, c]));
   for (const bar of ['knowledge-update', 'abstention', 'stale-citation', 'single-fact', 'multi-source', 'tokens-per-correct-item']) {
-    assert.equal(typeof checks[bar].meets, 'boolean', bar);
+    if (bar === 'abstention') assert.equal(checks[bar].meets, null);
+    else assert.equal(typeof checks[bar].meets, 'boolean', bar);
     assert.ok(checks[bar].best_arm !== 'off' && checks[bar].best_arm !== 'memory', bar);
   }
-  assert.deepEqual(r.verdict.misses, r.verdict.checks.filter((c) => !c.meets).map((c) => c.bar));
+  assert.deepEqual(r.verdict.misses, r.verdict.checks.filter((c) => c.meets === false).map((c) => c.bar));
   assert.equal(typeof r.latency('memory').meets_bar, 'boolean');
 });
 
@@ -231,7 +233,9 @@ test('every alternative arm is in the scorecard: one not installed scores zero a
   for (const arm of EXTERNAL) {
     const row = r.row(arm);
     assert.equal(row.status, 'failed', arm);
-    assert.equal(row.recall_at_5, 0);
+    assert.equal(row.recall_at_5, null);
+    assert.equal(row.samples, 0);
+    assert.deepEqual(r.verdict.measured_products, []);
     assert.match(row.note, /not installed/);
   }
 });
@@ -252,7 +256,8 @@ test('an installed alternative runs as a separate process with its telemetry off
   assert.match(r.row('graphiti').note, /crashed|exited/);
   assert.equal(r.row('basic-memory').status, 'failed');
   assert.match(r.row('basic-memory').note, /telemetry/);
-  assert.equal(r.row('basic-memory', 'abstention').abstained, 0);
+  assert.equal(r.row('basic-memory', 'abstention').abstained, null);
+  assert.deepEqual(r.verdict.measured_products, ['mem0']);
   assert.match(r.row('community-plugin').note, /not installed/);
 });
 
@@ -294,4 +299,26 @@ test('the head-to-head refuses inputs it cannot use, with exit 2 and the reason'
     assert.equal(r.status, 2, `${args.join(' ')}: ${r.stdout}`);
     assert.match(r.stderr, why);
   }
+});
+
+test('the wire carries both as-of dates and paths without exposing grading keys', () => {
+  const {base} = sandbox();
+  const f = smallHistory(base);
+  const doc = JSON.parse(readFileSync(f));
+  const q = doc.events.find(e => e.asOf);
+  q.path = 'src/ledger.ts';
+  doc.events.push({...q,id:'dated-again',asOf:'2026-02-20'});
+  writeFileSync(f,JSON.stringify(doc));
+  const wire = join(base,'wire.jsonl');
+  const r = headToHead(['--since','2026-03-01'],{history:f,arms: dir => {
+    const command = stubArm(dir,'audited');
+    const path = command[1];
+    writeFileSync(path,"import {appendFileSync} from 'node:fs';\n"+readFileSync(path,'utf8').replace('const m = JSON.parse(line);',
+      'appendFileSync('+JSON.stringify(wire)+',line+"\\n"); const m = JSON.parse(line);'));
+    return {audited:{command}};
+  }});
+  assert.equal(r.row('audited').status,'measured');
+  const messages = readFileSync(wire,'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(messages.filter(m=>m.question === q.question).map(m=>[m.asOf,m.path]),[[q.asOf,q.path],['2026-02-20',q.path]]);
+  assert.ok(messages.find(m => m.op === 'ingest').evidence.every(e => !('key' in e)));
 });

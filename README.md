@@ -1285,11 +1285,17 @@ environment, and speaks one JSON object per line: it answers
 [...]}` with `{"ok": true}`, and `{"op": "answer", "question": "...",
 "path"?: "..."}` with `{"hits": ["best first", ...]}` (an empty list is
 silence). An arm with no command, one that is not installed, crashes, or does
-not confirm its telemetry is off scores zero and the scorecard says why; it
+not confirm its telemetry is off has unavailable metrics, zero completed samples and a diagnostic; it
 is sent no evidence until it confirms. A `modelBacked` arm runs three times
 and reports its spread. An `offMachine` arm, one that sends evidence to a
 hosted model or service, is skipped for a client tenant, with the reason. Any
 other name adds an arm.
+
+The version 2 external handshake includes `protocol: 2`. Every answer request includes the public `asOf` date and path when supplied. An adapter can return `{"unsupported":true}` for an input it cannot express. Each row lists planned and completed samples. The verdict lists `measured_products`. Grading phrases stay in the parent process. The auto-memory startup simulation caps the index at 200 lines and 25 KiB and omits interactive topic-file reads.
+
+To reproduce the local Engram comparison, put a version 3.7.2 executable on disk and supply an arms file containing `{"arms":{"engram":{"command":["python3","/absolute/path/to/lab/engram-arm.py","/absolute/path/to/engram"]}}}` to the public fixture command above. The adapter uses a temporary project, local MCP, five compact FTS hits and any-token matching. It ingests dated statements with paths, including code changes. It requests no model or cloud sync. The historical date filter is unsupported.
+
+On the 315-question synthetic fixture with that configuration, single-fact recall@5 was 0.822, multi-source 0, knowledge-update 0 and code-anchored hazard 0 (45 questions each). The arm abstained on 0.289 of the 45 abstention cases and retrieved stale evidence in all 45 stale-citation cases. The 45 dated questions had zero completed samples. These measurements describe this retrieval configuration on the bundled fixture.
 
 ## Code anchor providers
 

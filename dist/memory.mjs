@@ -8309,6 +8309,8 @@ function autoMemoryArm() {
     async ingest(s) {
       const lines2 = s.ingest.filter((e) => e.kind !== "code-change").map((e) => `- ${e.statement}${e.path === void 0 ? "" : ` (${e.path})`}`);
       text5 = ["# Memory", ...lines2].slice(0, AUTO_MEMORY_LINES).join("\n");
+      const bytes = Buffer.from(text5);
+      if (bytes.length > 25 * 1024) text5 = new TextDecoder().decode(bytes.subarray(0, 25 * 1024), { stream: true });
       if (lines2.length === 0) text5 = "";
     },
     async answer() {
@@ -8392,19 +8394,26 @@ function externalArm(name, spec) {
         replies.push(line2);
         waiting?.();
       });
-      const hello = await call2({ op: "hello", arm: name }, ANSWER_MS);
+      const hello = await call2({ op: "hello", arm: name, protocol: 2 }, ANSWER_MS);
       if (hello["telemetry"] !== "off") throw failed = new ArmFailed(`${name} did not confirm its telemetry is off, so it was sent no evidence`);
-      await call2({ op: "ingest", tenant: set.tenant, repository: set.repository, evidence: set.ingest }, INGEST_MS);
+      const evidence = set.ingest.map(({ key: _gradingKey, ...record }) => record);
+      const ack = await call2({ op: "ingest", tenant: set.tenant, repository: set.repository, evidence }, INGEST_MS);
+      if (ack["ok"] !== true) throw new ArmFailed(`${name} did not accept the evidence`);
     },
     async answer(q) {
-      const reply = await call2({ op: "answer", question: q.question, ...q.path !== void 0 ? { path: q.path } : {} }, ANSWER_MS);
+      const reply = await call2({ op: "answer", question: q.question, ...q.asOf === void 0 ? {} : { asOf: q.asOf }, ...q.path !== void 0 ? { path: q.path } : {} }, ANSWER_MS);
+      if (reply["unsupported"] === true) return null;
       const hits = reply["hits"];
       if (!Array.isArray(hits) || !hits.every((h) => typeof h === "string")) throw failed = new ArmFailed(`${name} crashed: an answer without a hits list of text`);
       return hits;
     },
     close() {
       child?.removeAllListeners("exit");
-      child?.kill();
+      child?.stdin.end();
+      const process2 = child;
+      if (process2) setTimeout(() => {
+        if (process2.exitCode === null) process2.kill();
+      }, 1e3).unref();
     }
   };
 }
@@ -8502,7 +8511,7 @@ async function runArm(arm, set) {
     for (const q of set.questions) {
       const start = performance.now();
       const hits = await arm.answer(q);
-      out.push({ q, hits, ms: performance.now() - start });
+      if (hits !== null) out.push({ q, hits, ms: performance.now() - start });
     }
     return out;
   } finally {
@@ -8564,12 +8573,13 @@ async function headToHead(version, set, external, checked, out) {
   const rows = [bars];
   const latency = [];
   for (const r of results) {
-    const base2 = { measure: "head-to-head", arm: r.arm, version, status: r.status, runs: r.runs };
+    const base2 = { measure: "head-to-head", arm: r.arm, kind: r.arm === "memory" ? "memory" : r.arm in BUILT_IN ? "simulated-baseline" : "external-product", version, status: r.status, runs: r.runs };
     const note = r.note === void 0 ? {} : { note: r.note };
     for (const c of [...CATEGORIES, "all"]) {
-      const fields = r.status === "measured" ? figures2(c === "all" ? r.grades : r.grades.filter((g) => g.category === c), c === "all") : { samples: set.questions.filter((q) => c === "all" || q.category === c).length, recall_at_1: 0, recall_at_5: 0, abstained: 0, stale_recall: null, tokens_per_question: null, tokens_per_correct_item: null, ...c === "all" ? { abstention_precision: null } : {} };
+      const fields = r.status === "measured" ? figures2(c === "all" ? r.grades : r.grades.filter((g) => g.category === c), c === "all") : { samples: 0, recall_at_1: null, recall_at_5: null, abstained: null, stale_recall: null, tokens_per_question: null, tokens_per_correct_item: null, ...c === "all" ? { abstention_precision: null } : {} };
       const spread = r.runs > 1 && c !== "all" ? { spread: { recall_at_5: [Math.min(...r.perRun[c]), Math.max(...r.perRun[c])] } } : {};
-      rows.push({ ...base2, category: c, ...fields, ...spread, ...note });
+      const planned = set.questions.filter((q) => c === "all" || q.category === c).length;
+      rows.push({ ...base2, category: c, ...fields, planned_samples: planned, ...spread, ...note });
     }
     const ms = r.grades.map((g) => g.ms);
     const p95 = pct(ms, 95);
@@ -8584,42 +8594,43 @@ async function headToHead(version, set, external, checked, out) {
       ...note
     });
   }
-  const score = (r, bar) => {
-    if (r.status !== "measured") return 0;
-    const of = (c) => figures2(c === "all" ? r.grades : r.grades.filter((g) => g.category === c), c === "all");
-    const n = (v) => typeof v === "number" ? v : 0;
-    if (bar === "knowledge-update") return n(of(bar)["recall_at_1"]);
-    if (bar === "abstention") return n(of("all")["abstention_precision"]);
-    if (bar === "stale-citation") return 1 - n(of(bar)["stale_recall"] ?? 1);
-    return n(of(bar)["recall_at_5"]);
-  };
   const memory = results.find((r) => r.arm === "memory");
-  const alternatives = results.filter((r) => r.arm !== "memory" && r.arm !== "off" && r.status !== "skipped");
+  const alternatives = results.filter((r) => r.arm !== "memory" && r.arm !== "off" && r.status === "measured");
   const checks = [];
-  for (const bar of ["knowledge-update", "abstention", "stale-citation", "single-fact", "multi-source"]) {
-    const best2 = alternatives.reduce((a, b) => score(b, bar) > score(a, bar) ? b : a);
-    const [mine2, theirs2] = [r3(score(memory, bar)), r3(score(best2, bar))];
-    const meets = bar === "single-fact" || bar === "multi-source" ? mine2 >= theirs2 - 0.05 : mine2 >= theirs2;
-    checks.push({ bar, memory: mine2, best_alternative: theirs2, best_arm: best2.arm, meets });
+  for (const [bar, category, metric] of [
+    ["knowledge-update", "knowledge-update", "recall_at_1"],
+    ["abstention", "all", "abstention_precision"],
+    ["stale-citation", "stale-citation", "stale_recall"],
+    ["single-fact", "single-fact", "recall_at_5"],
+    ["multi-source", "multi-source", "recall_at_5"],
+    ["tokens-per-correct-item", "all", "tokens_per_correct_item"]
+  ]) {
+    const score = (r) => {
+      const grades = category === "all" ? r.grades : r.grades.filter((g) => g.category === category);
+      if (grades.length !== set.questions.filter((q) => category === "all" || q.category === category).length) return null;
+      const stats = figures2(grades, category === "all");
+      const value = stats[metric];
+      if (typeof value !== "number") return null;
+      return { arm: r.arm, value: metric === "stale_recall" ? r3(1 - value) : value, rank: metric === "tokens_per_correct_item" ? Number(stats["recall_at_5"]) : metric === "stale_recall" ? 1 - value : value };
+    };
+    const mine = score(memory)?.value ?? null;
+    const best = alternatives.map(score).filter((x) => x !== null).sort((a, b) => b.rank - a.rank)[0];
+    const meets = !best || mine === null ? null : metric === "tokens_per_correct_item" ? mine * 5 <= best.value : mine >= best.value - (metric === "recall_at_5" ? 0.05 : 0);
+    checks.push({ bar, memory: mine, best_alternative: best?.value ?? null, best_arm: best?.arm ?? null, meets });
   }
-  const tokens2 = (r) => r.status === "measured" ? figures2(r.grades, true)["tokens_per_correct_item"] : null;
-  const recall = (r) => r.status === "measured" ? figures2(r.grades, true)["recall_at_5"] ?? 0 : 0;
-  const best = alternatives.reduce((a, b) => recall(b) > recall(a) ? b : a);
-  const [mine, theirs] = [tokens2(memory), tokens2(best)];
-  checks.push({ bar: "tokens-per-correct-item", memory: mine, best_alternative: theirs, best_arm: best.arm, meets: mine !== null && (theirs === null || mine * 5 <= theirs) });
   let elsewhere = 0;
   let vocabulary = 0;
-  memory.answers.forEach((a, i) => {
+  memory.answers.forEach((a) => {
     a.q.keys.forEach((key2, k) => {
       if (a.hits.slice(0, 5).some((h) => holds(h, key2))) return;
-      if (!results.some((r) => r !== memory && r.answers[i]?.hits.slice(0, 5).some((h) => holds(h, key2)))) return;
+      if (!results.some((r) => r !== memory && r.answers.find((other) => other.q.id === a.q.id)?.hits.slice(0, 5).some((h) => holds(h, key2)))) return;
       elsewhere++;
       if (sharesNoWord(a.q.question, a.q.statements[k])) vocabulary++;
     });
   });
   const sampled = sample(results.flatMap((r) => r.answers.map((a) => ({ arm: r.arm, q: a.q, hits: a.hits }))));
   const share2 = elsewhere === 0 ? null : r3(vocabulary / elsewhere);
-  const misses = checks.filter((c) => !c.meets).map((c) => c.bar);
+  const misses = checks.filter((c) => c.meets === false).map((c) => c.bar);
   const verdict2 = {
     measure: "head-to-head-verdict",
     version,
@@ -8631,6 +8642,7 @@ async function headToHead(version, set, external, checked, out) {
       dropped: set.dropped,
       by_category: Object.fromEntries(CATEGORIES.map((c) => [c, set.questions.filter((q) => q.category === c).length]))
     },
+    measured_products: alternatives.filter((r) => !(r.arm in BUILT_IN) && r.grades.length > 0).map((r) => r.arm),
     checks,
     misses,
     vocabulary_misses: vocabulary,
