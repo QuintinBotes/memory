@@ -20,6 +20,7 @@ import { itemLinks } from '../recall/links.ts';
 import { related, relatedTarget } from '../recall/related.ts';
 import { visibleItems } from '../recall/visible.ts';
 import { ITEMS_LABEL, LEAN_ROW_TOKENS, fence, leanRow, safe, safeJson } from '../render/rows.ts';
+import { estimate } from '../slice.ts';
 import { recordAudit } from '../store/audit.ts';
 import { openStore } from '../store/db.ts';
 import { personFile, tenantFile } from '../store/paths.ts';
@@ -64,11 +65,12 @@ const TOOLS = [
   },
   {
     name: 'memory_get',
-    description: `One item with its evidence and anchor status, as rows, or as JSON with format "json". ${FACTS}`,
+    description: `Read one item by id, or up to eight selected ids within a total budget of 256 to 2000 estimated tokens. Batch results list whole items and eligible ids deferred for size. Use rows or JSON. ${FACTS}`,
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string' }, format: { type: 'string', enum: ['rows', 'json'] } },
-      required: ['id'],
+      properties: { id: { type: 'string' }, ids: { type:'array', minItems:1, maxItems:8, items:{type:'string',minLength:1,maxLength:40} },
+        budget:{type:'integer',minimum:256,maximum:2000}, format: { type: 'string', enum: ['rows', 'json'] } },
+      oneOf: [{required:['id'], not:{anyOf:[{required:['budget']},{required:['ids']}]}}, {required:['ids'], not:{required:['id']}}],
       additionalProperties: false,
     },
   },
@@ -246,24 +248,62 @@ interface ItemRow {
   expired: number;
 }
 
+type Detail = NonNullable<ReturnType<typeof itemDetail>>;
+
 function get(args: Args, data: string, context: Context, cwd: string): string {
-  const id = text(args, 'id');
   const format = args['format'] === undefined ? 'rows' : oneOf(args['format'], ['rows', 'json'] as const, 'format');
+  if (args['ids'] !== undefined) return batchGet(args,format,data,context,cwd);
+  if (args['budget'] !== undefined) throw new ToolError('budget applies to batch reads');
+  const id = text(args, 'id');
   const found = itemDetail(data, context, cwd, id);
-  if (found === undefined) throw new ToolError(`no item ${id} here; memory_search finds the items this repository may see`);
+  if (!found) throw new ToolError(`no item ${id} here; memory_search finds the items this repository may see`);
+  return fence(ITEMS_LABEL, format === 'json' ? safeJson(found.view) + '\n' : detailRows(found));
+}
+
+function batchGet(args: Args, format: 'rows' | 'json', data: string, context: Context, cwd: string): string {
+  const ids = args['ids'];
+  if (args['id'] !== undefined || !Array.isArray(ids) || ids.length < 1 || ids.length > 8 ||
+      !ids.every(id => typeof id === 'string' && id.trim() && id.length <= 40)) throw new ToolError('give one id or 1 to 8 ids of at most 40 characters each');
+  const budget = args['budget'] ?? 1000;
+  if (typeof budget !== 'number' || !Number.isInteger(budget) || budget < 256 || budget > 2000) throw new ToolError('batch budget must be a whole number from 256 to 2000');
+  const visible = [...new Set<string>(ids)].flatMap(id => {
+    const item = itemDetail(data,context,cwd,id,budget + 1);
+    return item ? [item] : [];
+  });
+  const included: Detail[] = [];
+  const deferred = new Set(visible.map(item => item.row.id));
+  const render = () => {
+    const pending = visible.map(item => item.row.id).filter(id => deferred.has(id));
+    const body = format === 'json' ? safeJson({items:included.map(item => item.view), deferred:pending}) + '\n'
+      : included.map(detailRows).join('') + (pending.length ? `Deferred for size: ${pending.map(safe).join(', ')}\n` : '');
+    return fence(ITEMS_LABEL,body);
+  };
+  for (const item of visible) {
+    // Even the shortest rendered evidence row takes more than one token.
+    if (item.evidence.length > budget) continue;
+    deferred.delete(item.row.id);
+    included.push(item);
+    if (estimate(render()) > budget) {
+      included.pop();
+      deferred.add(item.row.id);
+    }
+  }
+  return render();
+}
+
+function detailRows(found: Detail): string {
   const { row, evidence, anchors, status, anchorStatus, level, taint } = found;
-  if (format === 'json') return fence(ITEMS_LABEL, `${safeJson(found.view)}\n`);
   const item = { ...row, anchors, source: evidence[0]?.source ?? '', ...(taint === '' ? {} : { taint }) };
-  return fence(ITEMS_LABEL, [
+  return [
     leanRow(item),
     ...(row.rationale === null ? [] : [safe(`because: ${row.rationale}`)]),
     safe(`status ${status}${row.status_reason === null ? '' : ` (${row.status_reason})`} · confidence ${level} · support ${row.support} · helped ${row.helped} · wrong ${row.wrong} · contradicted ${row.contradictions} · anchor ${anchorStatus}`),
     ...evidence.map((e) => safe(`evidence: ${e.source} (${e.role}) ${e.capturedAt.slice(0, 10)}${e.agent === null ? '' : ` via ${e.agent}`}${e.taint === null ? '' : `, tainted by ${taintList(e.taint)}`}`)),
-  ].map((l) => `${l}\n`).join(''));
+  ].map((l) => `${l}\n`).join('');
 }
 
 /** One item memory_get may show here, re-checked first, with the store it was read from; undefined when there is none. */
-export function itemDetail(data: string, context: Context, cwd: string, id: string) {
+export function itemDetail(data: string, context: Context, cwd: string, id: string, evidenceLimit = -1) {
   const found = first(data, context, (db, store) => {
     const checked = store.tenant === '' ? undefined : withRefreshLock(store.file, () => recheck(db, store.tenant, context.repository!, cwd, { id, managed: managedBy(data, context.repository) }));
     // Proposals and tombstones are the owner's queue, not memory.
@@ -275,8 +315,8 @@ export function itemDetail(data: string, context: Context, cwd: string, id: stri
       .get(id, ...store.params) as ItemRow | undefined;
     if (row === undefined) return undefined;
     const evidence = db
-      .prepare("SELECT source_ref AS source, author_role AS role, captured_at AS capturedAt, taint, CASE WHEN extractor LIKE 'mcp:%' THEN substr(extractor, 5) END AS agent FROM evidence WHERE item_id = ? ORDER BY captured_at, id")
-      .all(id) as { source: string; role: string; capturedAt: string; taint: string | null; agent: string | null }[];
+      .prepare("SELECT source_ref AS source, author_role AS role, captured_at AS capturedAt, taint, CASE WHEN extractor LIKE 'mcp:%' THEN substr(extractor, 5) END AS agent FROM evidence WHERE item_id = ? ORDER BY captured_at, id LIMIT ?")
+      .all(id, evidenceLimit) as { source: string; role: string; capturedAt: string; taint: string | null; agent: string | null }[];
     return { row, evidence, store, gone: checked?.staleItems.find((i) => i.id === id)?.reason };
   });
   if (found === undefined) return undefined;

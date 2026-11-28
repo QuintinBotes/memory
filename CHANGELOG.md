@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Open several selected search hits with one budgeted `memory_get` call (#169).
+
 - Follow owner-approved dependencies with `memory related --id` or `memory_related` (#168).
 
 - Save and retrieve a 48-hour worktree handoff and guard updates with its revision (#167).

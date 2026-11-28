@@ -938,6 +938,7 @@ reject, purge or change the configuration, and nothing they write is active.
   advisory fence do not change.
 - `memory_get(id, format?)` returns one item whole, with its evidence and
   anchor status, as rows or as JSON with `format: "json"`.
+- `memory_get({"ids":["m-...","m-..."],"format":"json","budget":1000})` reads up to eight selected IDs in request order. The aggregate budget covers the fence, whole item details and any IDs deferred for size, from 256 to 2,000 estimated tokens (default 1,000). Duplicate IDs count once. Unavailable IDs are omitted. JSON returns `items` and `deferred`. Retry a deferred ID individually for its full evidence.
 - `memory_related(path_or_symbol, depth?)` returns every active item anchored
   at or under a path of this repository (a directory matches everything below
   it; a symbol key `path#name#kind` matches that symbol and what it prefixes),

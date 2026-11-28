@@ -4161,11 +4161,16 @@ var TOOLS = [
   },
   {
     name: "memory_get",
-    description: `One item with its evidence and anchor status, as rows, or as JSON with format "json". ${FACTS}`,
+    description: `Read one item by id, or up to eight selected ids within a total budget of 256 to 2000 estimated tokens. Batch results list whole items and eligible ids deferred for size. Use rows or JSON. ${FACTS}`,
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" }, format: { type: "string", enum: ["rows", "json"] } },
-      required: ["id"],
+      properties: {
+        id: { type: "string" },
+        ids: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", minLength: 1, maxLength: 40 } },
+        budget: { type: "integer", minimum: 256, maximum: 2e3 },
+        format: { type: "string", enum: ["rows", "json"] }
+      },
+      oneOf: [{ required: ["id"], not: { anyOf: [{ required: ["budget"] }, { required: ["ids"] }] } }, { required: ["ids"], not: { required: ["id"] } }],
       additionalProperties: false
     }
   },
@@ -4307,23 +4312,54 @@ function relatedTool(args, data, config, context, cwd) {
   return related(data, config, context, cwd, target, depth) || `No memory item is anchored at or under ${target}.`;
 }
 function get(args, data, context, cwd) {
-  const id = text2(args, "id");
   const format = args["format"] === void 0 ? "rows" : oneOf(args["format"], ["rows", "json"], "format");
+  if (args["ids"] !== void 0) return batchGet(args, format, data, context, cwd);
+  if (args["budget"] !== void 0) throw new ToolError("budget applies to batch reads");
+  const id = text2(args, "id");
   const found = itemDetail(data, context, cwd, id);
-  if (found === void 0) throw new ToolError(`no item ${id} here; memory_search finds the items this repository may see`);
+  if (!found) throw new ToolError(`no item ${id} here; memory_search finds the items this repository may see`);
+  return fence(ITEMS_LABEL, format === "json" ? safeJson(found.view) + "\n" : detailRows(found));
+}
+function batchGet(args, format, data, context, cwd) {
+  const ids = args["ids"];
+  if (args["id"] !== void 0 || !Array.isArray(ids) || ids.length < 1 || ids.length > 8 || !ids.every((id) => typeof id === "string" && id.trim() && id.length <= 40)) throw new ToolError("give one id or 1 to 8 ids of at most 40 characters each");
+  const budget = args["budget"] ?? 1e3;
+  if (typeof budget !== "number" || !Number.isInteger(budget) || budget < 256 || budget > 2e3) throw new ToolError("batch budget must be a whole number from 256 to 2000");
+  const visible2 = [...new Set(ids)].flatMap((id) => {
+    const item = itemDetail(data, context, cwd, id, budget + 1);
+    return item ? [item] : [];
+  });
+  const included = [];
+  const deferred = new Set(visible2.map((item) => item.row.id));
+  const render = () => {
+    const pending = visible2.map((item) => item.row.id).filter((id) => deferred.has(id));
+    const body2 = format === "json" ? safeJson({ items: included.map((item) => item.view), deferred: pending }) + "\n" : included.map(detailRows).join("") + (pending.length ? `Deferred for size: ${pending.map(safe).join(", ")}
+` : "");
+    return fence(ITEMS_LABEL, body2);
+  };
+  for (const item of visible2) {
+    if (item.evidence.length > budget) continue;
+    deferred.delete(item.row.id);
+    included.push(item);
+    if (estimate(render()) > budget) {
+      included.pop();
+      deferred.add(item.row.id);
+    }
+  }
+  return render();
+}
+function detailRows(found) {
   const { row: row4, evidence, anchors, status, anchorStatus, level, taint } = found;
-  if (format === "json") return fence(ITEMS_LABEL, `${safeJson(found.view)}
-`);
   const item = { ...row4, anchors, source: evidence[0]?.source ?? "", ...taint === "" ? {} : { taint } };
-  return fence(ITEMS_LABEL, [
+  return [
     leanRow(item),
     ...row4.rationale === null ? [] : [safe(`because: ${row4.rationale}`)],
     safe(`status ${status}${row4.status_reason === null ? "" : ` (${row4.status_reason})`} \xB7 confidence ${level} \xB7 support ${row4.support} \xB7 helped ${row4.helped} \xB7 wrong ${row4.wrong} \xB7 contradicted ${row4.contradictions} \xB7 anchor ${anchorStatus}`),
     ...evidence.map((e) => safe(`evidence: ${e.source} (${e.role}) ${e.capturedAt.slice(0, 10)}${e.agent === null ? "" : ` via ${e.agent}`}${e.taint === null ? "" : `, tainted by ${taintList(e.taint)}`}`))
   ].map((l) => `${l}
-`).join(""));
+`).join("");
 }
-function itemDetail(data, context, cwd, id) {
+function itemDetail(data, context, cwd, id, evidenceLimit = -1) {
   const found = first(data, context, (db, store) => {
     const checked = store.tenant === "" ? void 0 : withRefreshLock(store.file, () => recheck(db, store.tenant, context.repository, cwd, { id, managed: managedBy(data, context.repository) }));
     const row5 = db.prepare(
@@ -4331,7 +4367,7 @@ function itemDetail(data, context, cwd, id) {
          WHERE id = ? AND ${store.where} AND status NOT IN ('proposed', 'rejected') AND statement != ''`
     ).get(id, ...store.params);
     if (row5 === void 0) return void 0;
-    const evidence2 = db.prepare("SELECT source_ref AS source, author_role AS role, captured_at AS capturedAt, taint, CASE WHEN extractor LIKE 'mcp:%' THEN substr(extractor, 5) END AS agent FROM evidence WHERE item_id = ? ORDER BY captured_at, id").all(id);
+    const evidence2 = db.prepare("SELECT source_ref AS source, author_role AS role, captured_at AS capturedAt, taint, CASE WHEN extractor LIKE 'mcp:%' THEN substr(extractor, 5) END AS agent FROM evidence WHERE item_id = ? ORDER BY captured_at, id LIMIT ?").all(id, evidenceLimit);
     return { row: row5, evidence: evidence2, store, gone: checked?.staleItems.find((i) => i.id === id)?.reason };
   });
   if (found === void 0) return void 0;
