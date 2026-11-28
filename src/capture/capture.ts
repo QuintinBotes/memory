@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, openSync, closeSync, fstatSync, constants, realpathSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { inTransaction } from '../store/transaction.ts';
+import { fence, ITEMS_LABEL, safe } from '../render/rows.ts';
 import { basename, dirname, join } from 'node:path';
 import { automationRefusal } from '../automation.ts';
 import { captureSettings, consented, loadConfig, type Config } from '../config.ts';
@@ -76,31 +78,31 @@ export const OPT_OUT = 'DO NOT INDEX THIS CHAT';
  * owner wrote OPT_OUT; null for a format no adapter knows. Text inside `<private>` spans is hidden first, and a sentence
  * that touches one is dropped whole.
  */
-function readLog(file: string): { agent: string; lines: string[]; optedOut: boolean; complete: number } | null {
-  const raw = readFileSync(file, 'utf8');
-  // shortcut: a tag split across records with no whole tag anywhere in the log is not seen; the plain parse keeps a log without spans byte-identical.
-  const records: LogRecord[] = /<\/?private>/i.test(raw)
-    ? hidePrivateRecords(raw)
-    : raw.split('\n').map((line) => {
-        try {
-          const o: unknown = JSON.parse(line);
-          return typeof o === 'object' && o !== null ? o : null;
-        } catch {
-          return null;
-        }
-      });
+function readLog(file: string) {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let raw: string;
+  let identity: string;
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile()) return null;
+    identity = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+    raw = readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+  const records = hidePrivateRecords(raw);
   const adapter = ADAPTERS.find((a) => records.some((o) => o !== null && a.owns(o)));
   if (adapter === undefined) return null;
   let optedOut = false;
   const lines = records.map((o, i) => {
     const turn = o === null ? null : adapter.turn(o);
-    if (turn?.[0] === 'user' && o.isMeta !== true && o.isSidechain !== true && !/^\s*</.test(turn[1]) && turn[1].includes(OPT_OUT)) optedOut = true;
+    if (o !== null && turn?.[0] === 'user' && o.isMeta !== true && o.isSidechain !== true && !/^\s*</.test(turn[1]) && turn[1].includes(OPT_OUT)) optedOut = true;
     let flat = turn?.[1].replace(/\s+/g, ' ').trim() ?? '';
     if (flat.includes(HIDDEN)) flat = flat.split(/(?<=[.!?])\s+/).filter((s) => !s.includes(HIDDEN)).join(' ');
     return flat === '' ? '' : `L${i + 1} ${turn![0]}: ${flat}`;
   });
   // The watermark counts finished records only: not the empty piece after the last newline, nor a record still being written (#147).
-  return { agent: adapter.agent, lines, optedOut, complete: records.length - (records.at(-1) == null ? 1 : 0) };
+  return { identity, agent: adapter.agent, lines, optedOut, complete: records.length - (records.at(-1) == null ? 1 : 0) };
 }
 
 const summarise = (data: string, record: Record<string, unknown>): void => {
@@ -238,7 +240,7 @@ export function keepCandidates(
   db: DatabaseSync,
   context: { tenant: string; repository: string },
   candidates: Candidate[],
-  from: { session: string; agent: string; source: string; taint: string[] },
+  from: { session: string; agent: string; source: string; taint: string[]; locate?: (candidate: Candidate, id: string) => void },
 ): { saved: number; merged: number; queued: number } {
   let saved = 0;
   let merged = 0;
@@ -262,6 +264,7 @@ export function keepCandidates(
     };
     const status = quarantineOf({ ...item, status: 'proposed' }) === null ? ('active' as const) : ('proposed' as const);
     const stored = addItem(db, { ...item, status });
+    if (stored.kind === 'inserted' || stored.kind === 'merged') from.locate?.(c, stored.id);
     if (stored.kind === 'merged') merged++;
     else if (stored.kind === 'inserted') {
       saved++;
@@ -280,7 +283,8 @@ async function captureLocked(
   session: string,
   input: Record<string, unknown>,
 ): Promise<string> {
-  const log = readLog(path);
+  const canonicalPath = realpathSync(path);
+  const log = readLog(canonicalPath);
   if (log === null) {
     const skipped = `${basename(path)}: unknown log format`;
     summarise(data, { session, skipped, saved: 0 });
@@ -317,7 +321,16 @@ async function captureLocked(
   const db = openStore(tenantFile(data, context.tenant), true)!;
   let kept;
   try {
-    kept = keepCandidates(db, context, candidates, { session, agent, source: `capture:${agent}:${session}:${basename(path)}`, taint });
+    const source = `capture:${agent}:${session}:${basename(path)}`;
+    const sent = new Set(text.split('\n').map(line => line.split(' ')[0]));
+    kept = inTransaction(db, () => keepCandidates(db, context, candidates, { session, agent, source, taint, locate(candidate, id) {
+      if (!covers(config, 'captureEvidence') || !/^L[1-9]\d*$/.test(candidate.evidence) || !sent.has(candidate.evidence)) return;
+      const line = Number(candidate.evidence.slice(1));
+      const first = Math.max(1, line - 1);
+      const last = Math.min(complete, line + 1);
+      db.prepare(`INSERT OR IGNORE INTO capture_locators SELECT id, ?, ?, ?, ?, ?, ? FROM evidence WHERE item_id = ? AND source_ref = ?`)
+        .run(canonicalPath, log.identity, agent, first, last, digestExcerpt(lines, first, last), id, source);
+    } }));
   } finally {
     db.close();
   }
@@ -326,4 +339,39 @@ async function captureLocked(
   summarise(data, { session, agent, model: settings.model === 'haiku' ? settings.apiModel : settings.model, inputTokens: usage.input, outputTokens: usage.output, via: model.via, candidates: candidates.length, saved, merged });
   commitWatermark(data, session, complete);
   return `captured ${saved} (${queued} quarantined), merged ${merged} as evidence`;
+}
+
+function excerpt(lines: string[], first: number, last: number): string[] {
+  return lines.slice(first - 1, last).filter(Boolean).map(line => scrub(line).slice(0, 1200));
+}
+function digestExcerpt(lines: string[], first: number, last: number): string {
+  return createHash('sha256').update(JSON.stringify(excerpt(lines, first, last))).digest('hex');
+}
+
+/** The caller supplies only an item ID. The path and validated range come from its tenant's evidence. */
+export function captureEvidence(data: string, config: Config, cwd: string, id: string): string {
+  const unavailable = 'Captured evidence unavailable.';
+  const { tenant, repository } = resolveContext(cwd, config, currentConfigDir());
+  if (!tenant || !repository || !captureWanted(config) || !covers(config, 'captureEvidence') || config.recallOff) return unavailable;
+  const db = openStore(tenantFile(data, tenant), false);
+  if (!db) return unavailable;
+  try {
+    const rows = db.prepare(`SELECT l.* FROM capture_locators l JOIN evidence e ON e.id=l.evidence_id JOIN items i ON i.id=e.item_id
+      WHERE i.id=? AND i.tenant=? AND i.scope='repository' AND i.scope_key=? AND i.quarantine IS NULL
+      AND i.status NOT IN ('rejected','proposed') ORDER BY e.captured_at DESC, e.id LIMIT 5`).all(id, tenant, repository);
+    const output: string[] = [];
+    for (const r of rows) {
+      try {
+        const path = String(r.path);
+        if (automationRefusal(config, process.env, path) !== null) continue;
+        const log = readLog(path);
+        if (!log || log.optedOut || (captureSettings(config).skipTainted && externalSources(path).length)) continue;
+        const first = Number(r.first_line), last = Number(r.last_line);
+        if (log.identity !== r.identity || log.agent !== r.agent || digestExcerpt(log.lines, first, last) !== r.digest) {
+          output.push('Captured evidence changed.');
+        } else output.push(...excerpt(log.lines, first, last).map(safe));
+      } catch { /* Deleted or unreadable source. */ }
+    }
+    return output.length ? fence(ITEMS_LABEL, output.join('\n') + '\n') : unavailable;
+  } finally { db.close(); }
 }

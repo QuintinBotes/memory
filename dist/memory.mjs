@@ -2,7 +2,7 @@
 
 // src/cli.ts
 import { spawn as spawn2 } from "node:child_process";
-import { existsSync as existsSync15, readFileSync as readFileSync18, readdirSync as readdirSync4, realpathSync as realpathSync6, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { existsSync as existsSync15, readFileSync as readFileSync18, readdirSync as readdirSync4, realpathSync as realpathSync7, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { basename as basename4, isAbsolute as isAbsolute9, join as join20, normalize as normalize4 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 import { parseArgs } from "node:util";
@@ -1604,7 +1604,8 @@ var DATA_CATEGORIES = [
   { id: "transcriptModel", since: 12, text: "When transcriptModel is set in config.json and you run memory corrections (never in a hook): your own messages of each transcript recorded above, read and redacted as above, are sent to the model it names (Inkling 2 Mini by default, which you install; memory never downloads a model) at its address (a local Ollama at http://127.0.0.1:11434 by default), through the provider runner, so it can find corrections the rules miss. Only a quote found verbatim in your messages is kept, as a proposal. A tenant's messages are sent only to a model on this machine (an address of 127.0.0.1, localhost or [::1]); an address elsewhere is used for the person file only. Without transcriptModel, or before you agree to this plan, nothing is sent" },
   { id: "shared", since: 14, text: "When you run memory import --shared in a repository that matches a tenant: the file .memory/shared.jsonl as committed at HEAD (never your uncommitted copy) is read through git. Each line's statement, type, anchors and the id it supersedes are kept as a proposal in that tenant, with team trust and the taint shared:<owner/repo>, waiting for your approval; text that reads as an instruction is quarantined. memory share, which you run in a terminal, writes that file from this repository's active repository items, and never commits or pushes it. Before you agree to this plan, the file is not read" },
   { id: "codex", since: 15, text: "When you run memory import: Codex's own memories, the MEMORY.md and memory_summary.md files in memories and memories_v2 under its home directory (~/.codex unless CODEX_HOME is set). A model wrote them from past Codex chats, so each list item is stored as an agent-trusted proposal that waits for your approval: in the tenant of the repository it names or the checkout its block applies to, when this config is bound to that tenant, else as a person item when it names no organisation, else reported and not kept. Other files there are not read" },
-  { id: "seed", since: 16, text: "When you run memory seed --git (never in a hook): the commit subjects, bodies, dates, author and committer names and changed file paths of this repository's history, the last 12 months unless --since says otherwise, are read with git log on this machine, skipping merge commits and bots' commits. A commit whose message gives a reason (a revert with a body, or words such as because, so that, must, never) gives one sentence of it, kept only when no credential, email, handle or committer's name was in it, as an agent-trusted proposal with the commit hash and date as its evidence and the commit's files that still exist as its anchors, waiting for your approval; at most 20 per run. Names and the rest of the message are not kept. With transcriptModel set and the transcriptModel category agreed, each such commit message is sent to that model only when it is on this machine, to rewrite the sentence using the message's own words. Nothing else is sent; before you agree to this plan, git log is not read" }
+  { id: "seed", since: 16, text: "When you run memory seed --git (never in a hook): the commit subjects, bodies, dates, author and committer names and changed file paths of this repository's history, the last 12 months unless --since says otherwise, are read with git log on this machine, skipping merge commits and bots' commits. A commit whose message gives a reason (a revert with a body, or words such as because, so that, must, never) gives one sentence of it, kept only when no credential, email, handle or committer's name was in it, as an agent-trusted proposal with the commit hash and date as its evidence and the commit's files that still exist as its anchors, waiting for your approval; at most 20 per run. Names and the rest of the message are not kept. With transcriptModel set and the transcriptModel category agreed, each such commit message is sent to that model only when it is on this machine, to rewrite the sentence using the message's own words. Nothing else is sent; before you agree to this plan, git log is not read" },
+  { id: "captureEvidence", since: 17, text: "Captured decisions can keep a local transcript path, file identity, record range and digest in their tenant. The evidence command reopens only those redacted records on request. Purging the evidence removes its locator." }
 ];
 var PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
 var uncovered = (config) => DATA_CATEGORIES.filter((c) => c.since > (config.consent?.version ?? 1));
@@ -2669,7 +2670,7 @@ function fuse(items, similarity2, ranked) {
 
 // src/capture/capture.ts
 import { createHash as createHash4 } from "node:crypto";
-import { appendFileSync as appendFileSync3, existsSync as existsSync6, mkdirSync as mkdirSync6, readFileSync as readFileSync9, renameSync as renameSync3, statSync as statSync3, unlinkSync as unlinkSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { appendFileSync as appendFileSync3, openSync as openSync2, closeSync as closeSync2, fstatSync, constants, realpathSync as realpathSync3, existsSync as existsSync6, mkdirSync as mkdirSync6, readFileSync as readFileSync9, renameSync as renameSync3, statSync as statSync3, unlinkSync as unlinkSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { basename as basename3, dirname as dirname8, join as join7 } from "node:path";
 
 // src/store/db.ts
@@ -2980,7 +2981,12 @@ var MIGRATIONS = [
   (db) => {
     const has = db.prepare("PRAGMA table_info(items)").all().some((c) => c.name === "pinned_at");
     if (!has) db.exec("ALTER TABLE items ADD COLUMN pinned_at TEXT;");
-  }
+  },
+  `CREATE TABLE IF NOT EXISTS capture_locators (
+    evidence_id TEXT PRIMARY KEY REFERENCES evidence(id) ON DELETE CASCADE,
+    path TEXT NOT NULL, identity TEXT NOT NULL, agent TEXT NOT NULL,
+    first_line INTEGER NOT NULL, last_line INTEGER NOT NULL, digest TEXT NOT NULL
+  );`
 ];
 var SECURE_DELETE = 6;
 var WRITE_BUSY_MS = 5e3;
@@ -3435,26 +3441,29 @@ var ADAPTERS = [
 ];
 var OPT_OUT = "DO NOT INDEX THIS CHAT";
 function readLog(file) {
-  const raw = readFileSync9(file, "utf8");
-  const records = /<\/?private>/i.test(raw) ? hidePrivateRecords(raw) : raw.split("\n").map((line2) => {
-    try {
-      const o = JSON.parse(line2);
-      return typeof o === "object" && o !== null ? o : null;
-    } catch {
-      return null;
-    }
-  });
+  const fd = openSync2(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let raw;
+  let identity;
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile()) return null;
+    identity = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+    raw = readFileSync9(fd, "utf8");
+  } finally {
+    closeSync2(fd);
+  }
+  const records = hidePrivateRecords(raw);
   const adapter = ADAPTERS.find((a) => records.some((o) => o !== null && a.owns(o)));
   if (adapter === void 0) return null;
   let optedOut = false;
   const lines2 = records.map((o, i) => {
     const turn = o === null ? null : adapter.turn(o);
-    if (turn?.[0] === "user" && o.isMeta !== true && o.isSidechain !== true && !/^\s*</.test(turn[1]) && turn[1].includes(OPT_OUT)) optedOut = true;
+    if (o !== null && turn?.[0] === "user" && o.isMeta !== true && o.isSidechain !== true && !/^\s*</.test(turn[1]) && turn[1].includes(OPT_OUT)) optedOut = true;
     let flat = turn?.[1].replace(/\s+/g, " ").trim() ?? "";
     if (flat.includes(HIDDEN)) flat = flat.split(/(?<=[.!?])\s+/).filter((s) => !s.includes(HIDDEN)).join(" ");
     return flat === "" ? "" : `L${i + 1} ${turn[0]}: ${flat}`;
   });
-  return { agent: adapter.agent, lines: lines2, optedOut, complete: records.length - (records.at(-1) == null ? 1 : 0) };
+  return { identity, agent: adapter.agent, lines: lines2, optedOut, complete: records.length - (records.at(-1) == null ? 1 : 0) };
 }
 var summarise = (data, record) => {
   mkdirSync6(join7(data, "logs"), { recursive: true, mode: 448 });
@@ -3579,6 +3588,7 @@ function keepCandidates(db, context, candidates, from2) {
     };
     const status = quarantineOf({ ...item, status: "proposed" }) === null ? "active" : "proposed";
     const stored = addItem(db, { ...item, status });
+    if (stored.kind === "inserted" || stored.kind === "merged") from2.locate?.(c, stored.id);
     if (stored.kind === "merged") merged++;
     else if (stored.kind === "inserted") {
       saved++;
@@ -3589,7 +3599,8 @@ function keepCandidates(db, context, candidates, from2) {
   return { saved, merged, queued };
 }
 async function captureLocked(data, config, context, path, session, input2) {
-  const log = readLog(path);
+  const canonicalPath = realpathSync3(path);
+  const log = readLog(canonicalPath);
   if (log === null) {
     const skipped = `${basename3(path)}: unknown log format`;
     summarise(data, { session, skipped, saved: 0 });
@@ -3621,7 +3632,15 @@ async function captureLocked(data, config, context, path, session, input2) {
   const db = openStore(tenantFile(data, context.tenant), true);
   let kept;
   try {
-    kept = keepCandidates(db, context, candidates, { session, agent, source: `capture:${agent}:${session}:${basename3(path)}`, taint });
+    const source = `capture:${agent}:${session}:${basename3(path)}`;
+    const sent = new Set(text5.split("\n").map((line2) => line2.split(" ")[0]));
+    kept = inTransaction(db, () => keepCandidates(db, context, candidates, { session, agent, source, taint, locate(candidate, id) {
+      if (!covers(config, "captureEvidence") || !/^L[1-9]\d*$/.test(candidate.evidence) || !sent.has(candidate.evidence)) return;
+      const line2 = Number(candidate.evidence.slice(1));
+      const first2 = Math.max(1, line2 - 1);
+      const last = Math.min(complete, line2 + 1);
+      db.prepare(`INSERT OR IGNORE INTO capture_locators SELECT id, ?, ?, ?, ?, ?, ? FROM evidence WHERE item_id = ? AND source_ref = ?`).run(canonicalPath, log.identity, agent, first2, last, digestExcerpt(lines2, first2, last), id, source);
+    } }));
   } finally {
     db.close();
   }
@@ -3630,6 +3649,41 @@ async function captureLocked(data, config, context, path, session, input2) {
   summarise(data, { session, agent, model: settings.model === "haiku" ? settings.apiModel : settings.model, inputTokens: usage2.input, outputTokens: usage2.output, via: model.via, candidates: candidates.length, saved, merged });
   commitWatermark(data, session, complete);
   return `captured ${saved} (${queued} quarantined), merged ${merged} as evidence`;
+}
+function excerpt(lines2, first2, last) {
+  return lines2.slice(first2 - 1, last).filter(Boolean).map((line2) => scrub(line2).slice(0, 1200));
+}
+function digestExcerpt(lines2, first2, last) {
+  return createHash4("sha256").update(JSON.stringify(excerpt(lines2, first2, last))).digest("hex");
+}
+function captureEvidence(data, config, cwd, id) {
+  const unavailable = "Captured evidence unavailable.";
+  const { tenant, repository } = resolveContext(cwd, config, currentConfigDir());
+  if (!tenant || !repository || !captureWanted(config) || !covers(config, "captureEvidence") || config.recallOff) return unavailable;
+  const db = openStore(tenantFile(data, tenant), false);
+  if (!db) return unavailable;
+  try {
+    const rows = db.prepare(`SELECT l.* FROM capture_locators l JOIN evidence e ON e.id=l.evidence_id JOIN items i ON i.id=e.item_id
+      WHERE i.id=? AND i.tenant=? AND i.scope='repository' AND i.scope_key=? AND i.quarantine IS NULL
+      AND i.status NOT IN ('rejected','proposed') ORDER BY e.captured_at DESC, e.id LIMIT 5`).all(id, tenant, repository);
+    const output = [];
+    for (const r of rows) {
+      try {
+        const path = String(r.path);
+        if (automationRefusal(config, process.env, path) !== null) continue;
+        const log = readLog(path);
+        if (!log || log.optedOut || captureSettings(config).skipTainted && externalSources(path).length) continue;
+        const first2 = Number(r.first_line), last = Number(r.last_line);
+        if (log.identity !== r.identity || log.agent !== r.agent || digestExcerpt(log.lines, first2, last) !== r.digest) {
+          output.push("Captured evidence changed.");
+        } else output.push(...excerpt(log.lines, first2, last).map(safe));
+      } catch {
+      }
+    }
+    return output.length ? fence(ITEMS_LABEL, output.join("\n") + "\n") : unavailable;
+  } finally {
+    db.close();
+  }
 }
 
 // src/embed/provider.ts
@@ -5011,7 +5065,7 @@ function serveUi(data, cwd, port) {
 
 // src/promote/promote.ts
 import { randomBytes as randomBytes6 } from "node:crypto";
-import { closeSync as closeSync2, constants, fstatSync, lstatSync as lstatSync2, mkdirSync as mkdirSync7, openSync as openSync2, readFileSync as readFileSync10, realpathSync as realpathSync3 } from "node:fs";
+import { closeSync as closeSync3, constants as constants2, fstatSync as fstatSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync7, openSync as openSync3, readFileSync as readFileSync10, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname9, isAbsolute as isAbsolute6, join as join8, normalize as normalize3, relative as relative4, resolve as resolve4 } from "node:path";
 var DEFAULT_STANDARDS = "docs/review-standards.md";
 var BAR = `tenant = ? AND scope = 'repository' AND scope_key = ? AND status = 'active' AND valid_to IS NULL AND NOT ${READS_EXPIRED}
@@ -5082,17 +5136,17 @@ function writable(top, rel) {
   while (!exists(dir)) dir = dirname9(dir);
   let real;
   try {
-    real = join8(realpathSync3(dir), relative4(dir, target));
+    real = join8(realpathSync4(dir), relative4(dir, target));
   } catch {
     throw new Error(`${clean} resolves outside the repository; nothing was written`);
   }
-  if (!inside3(realpathSync3(top), real)) throw new Error(`${clean} resolves outside the repository; nothing was written`);
+  if (!inside3(realpathSync4(top), real)) throw new Error(`${clean} resolves outside the repository; nothing was written`);
   return real;
 }
 function readPlain(path, name) {
   let fd;
   try {
-    fd = openSync2(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync3(path, constants2.O_RDONLY | constants2.O_NOFOLLOW);
   } catch (error) {
     const code = error.code;
     if (code === "ENOENT") return null;
@@ -5100,7 +5154,7 @@ function readPlain(path, name) {
     throw error;
   }
   try {
-    const { dev, ino } = fstatSync(fd);
+    const { dev, ino } = fstatSync2(fd);
     const bytes = readFileSync10(fd);
     if (bytes.length > MAX_BYTES) throw new Error(`${name} is too large to edit (over ${MAX_BYTES / 1024} KB); nothing was written`);
     try {
@@ -5109,7 +5163,7 @@ function readPlain(path, name) {
       throw new Error(`${name} is not valid UTF-8; nothing was written`);
     }
   } finally {
-    closeSync2(fd);
+    closeSync3(fd);
   }
 }
 function applyPromotion(db, p, top, tenant, repository) {
@@ -5266,7 +5320,7 @@ function truncateLog(db) {
 }
 
 // src/import/import.ts
-import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync13, readdirSync as readdirSync2, realpathSync as realpathSync4, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync13, readdirSync as readdirSync2, realpathSync as realpathSync5, statSync as statSync4 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { isAbsolute as isAbsolute7, join as join11, sep as sep3 } from "node:path";
 
@@ -5686,8 +5740,8 @@ function readInside2(path, root2) {
   try {
     if (!existsSync10(path)) return { reason: "not there" };
     const link2 = lstatSync3(path).isSymbolicLink();
-    const real = realpathSync4(path);
-    const top = realpathSync4(root2);
+    const real = realpathSync5(path);
+    const top = realpathSync5(root2);
     if (!real.startsWith(top + sep3)) return { reason: link2 ? "a symbolic link outside its folder" : "outside its folder" };
     if (!statSync4(real).isFile()) return { reason: "not a file" };
     return { text: readFileSync13(real, "utf8") };
@@ -7032,7 +7086,7 @@ function parseRewrite(stdout) {
 }
 
 // src/hooks/point-of-action.ts
-import { existsSync as existsSync12, readFileSync as readFileSync15, realpathSync as realpathSync5 } from "node:fs";
+import { existsSync as existsSync12, readFileSync as readFileSync15, realpathSync as realpathSync6 } from "node:fs";
 import { dirname as dirname12, isAbsolute as isAbsolute8, join as join13, relative as relative5, resolve as resolve6, sep as sep4 } from "node:path";
 var INJECTION_BUDGET = 120;
 var COMPACT_CHARS = 1e3;
@@ -7048,8 +7102,8 @@ function locate(abs) {
   while (!existsSync12(dir) && dirname12(dir) !== dir) dir = dirname12(dir);
   const top = git(dir, "rev-parse", "--show-toplevel")?.trim();
   if (top === void 0 || top === "") return null;
-  const root2 = realpathSync5(top);
-  const path = relative5(root2, join13(realpathSync5(dir), relative5(dir, abs)));
+  const root2 = realpathSync6(top);
+  const path = relative5(root2, join13(realpathSync6(dir), relative5(dir, abs)));
   return path.startsWith("..") || isAbsolute8(path) ? null : { root: root2, path: path.split(sep4).join("/") };
 }
 function touched2(input2, cwd) {
@@ -7297,7 +7351,7 @@ function promptRecall(data, input2, log) {
 
 // src/doctor.ts
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { accessSync, constants as constants2, existsSync as existsSync13, readFileSync as readFileSync16 } from "node:fs";
+import { accessSync, constants as constants3, existsSync as existsSync13, readFileSync as readFileSync16 } from "node:fs";
 import { delimiter, dirname as dirname13, join as join14 } from "node:path";
 import { DatabaseSync as DatabaseSync4 } from "node:sqlite";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
@@ -7317,7 +7371,7 @@ function onPath(program, env) {
   return (env["PATH"] ?? "").split(delimiter).some(
     (dir) => dir !== "" && names.some((n) => {
       try {
-        accessSync(join14(dir, n), constants2.X_OK);
+        accessSync(join14(dir, n), constants3.X_OK);
         return true;
       } catch {
         return false;
@@ -7396,7 +7450,7 @@ function anchorsCheck(config) {
   const command = config.impactProvider?.command;
   if (command === void 0) return off("anchors", "no impactProvider in config.json; anchors are checked by path and hash (docs/provider.md)");
   try {
-    accessSync(command[0], constants2.X_OK);
+    accessSync(command[0], constants3.X_OK);
     return ok("anchors", command[0]);
   } catch {
     return fail("anchors", `${command[0]} is not an executable file`, `fix impactProvider.command in config.json (docs/provider.md)`);
@@ -9393,7 +9447,7 @@ function shareCommand(args, data, cwd) {
 }
 var realpathOrSelf = (path) => {
   try {
-    return realpathSync6(path);
+    return realpathSync7(path);
   } catch {
     return path;
   }
@@ -10108,6 +10162,9 @@ async function main(argv) {
       return transcriptHook(data);
     case "pre-compact":
       return preCompactHook(data);
+    case "evidence":
+      if (rest.length !== 1) throw new Refusal("give one item id", 2);
+      return void console.log(captureEvidence(data, setUp(data), process.cwd(), rest[0]));
     case "capture":
       return captureCommand(rest, data);
     case "purge":

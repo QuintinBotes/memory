@@ -814,6 +814,8 @@ file is never committed or pushed.
 
 ## Automatic capture
 
+Run `memory evidence <item-id>` in the originating repository to inspect up to three redacted transcript records around a captured citation. After consent to plan 17, new line citations record the original file identity, range and digest locally. Old items and missing sources report unavailable. A rotated or changed excerpt cannot satisfy the citation. Disable capture to disable excerpt lookup. Source purge removes the locator.
+
 At Stop and SessionEnd a hook runs `memory capture`. It hands the work to a
 detached process and returns at once, and it never fails the session. The
 process reads the session transcript (user and assistant text, newest 48,000

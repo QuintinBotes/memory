@@ -335,6 +335,11 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     const has = (db.prepare('PRAGMA table_info(items)').all() as { name: string }[]).some((c) => c.name === 'pinned_at');
     if (!has) db.exec('ALTER TABLE items ADD COLUMN pinned_at TEXT;');
   },
+  `CREATE TABLE IF NOT EXISTS capture_locators (
+    evidence_id TEXT PRIMARY KEY REFERENCES evidence(id) ON DELETE CASCADE,
+    path TEXT NOT NULL, identity TEXT NOT NULL, agent TEXT NOT NULL,
+    first_line INTEGER NOT NULL, last_line INTEGER NOT NULL, digest TEXT NOT NULL
+  );`,
 ];
 const SECURE_DELETE = 6;
 

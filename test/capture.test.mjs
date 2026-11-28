@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setup, sandbox, run, runAsync, remember, assemble, until } from './helpers.mjs';
@@ -287,7 +287,7 @@ test('S6c a version 3 consent covers capture but not embeddings; confirming the 
   assert.match(init.stderr, /Embeddings, only when embeddings in config.json names a provider/);
   assert.doesNotMatch(init.stderr, /sent to Anthropic's API/);
   assert.equal(run(['init', '--confirm'], { cwd: s.acmeApi, data: s.data, config: s.configA }).status, 0);
-  assert.equal(JSON.parse(readFileSync(path, 'utf8')).consent.version, 16);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).consent.version, 17);
   assert.equal(run(['embed', '--backfill'], { cwd: s.acmeApi, data: s.data, config: s.configA }).status, 0);
   assert.equal(vectors(), 1);
 });
@@ -779,4 +779,42 @@ test('#147 the first record written after a capture run is read by the next run'
   appendFileSync(file, `${msg('LESSON: A record finished later is read too').slice(30)}\n`);
   assert.match(capture(s, s.acmeApi, file).stderr, /captured 1/);
   assert.deepEqual(items(s).map((i) => i.statement).sort(), [LESSON, 'A record finished later is read too', 'So is the second', 'The first record after a run is read'].sort());
+});
+
+test('captured evidence reopens only the original permitted records in this repository', () => {
+  const s = setup();
+  fakeModel(s);
+  const file = transcript(s, ['<private>private fixture words</private>', 'DECISION: The ledger uses integer cents', 'The owner chose cents to avoid rounding.']);
+  capture(s, s.acmeApi, file);
+  const id = items(s)[0].id;
+  const read = (cwd = s.acmeApi) => run(['evidence', id], { cwd, data: s.data, config: s.configA }).stdout;
+  assert.match(read(), /assistant: DECISION: The ledger uses integer cents/);
+  assert.match(read(), /owner chose cents/);
+  assert.doesNotMatch(read(), /private fixture words/);
+  writeFileSync(file, readFileSync(file, 'utf8').replace('avoid rounding', 'avoid delays'));
+  assert.match(read(), /changed/);
+  writeFileSync(file, readFileSync(file, 'utf8') + JSON.stringify({type:'user',message:{content:'DO NOT INDEX THIS CHAT'}}) + '\n');
+  assert.doesNotMatch(read(), /ledger uses/);
+});
+
+test('Codex excerpts fail closed on a rotated transcript, an unbound repo and source purge', () => {
+  const s = setup();
+  fakeModel(s);
+  const path = join(s.base, 'rollout.jsonl');
+  const turn = (role, text) => ({type:'response_item',payload:{type:'message',role,content:[{type:'input_text',text}]}});
+  const content = [{type:'session_meta',payload:{id:'s1'}}, turn('user','The previous proposal was rejected.'), turn('assistant','DECISION: The ledger uses integer cents'), turn('user','This fixes rounding.')].map(x=>JSON.stringify(x)).join('\n');
+  writeFileSync(path, content);
+  capture(s, s.acmeApi, path);
+  const id = items(s)[0].id;
+  const read = (cwd = s.acmeApi) => run(['evidence', id], {cwd, data:s.data, config:s.configA}).stdout;
+  assert.match(read(), /user: The previous proposal was rejected/);
+  assert.doesNotMatch(read(s.base), /rounding/);
+  const moved = join(s.base, 'old-rollout');
+  renameSync(path, moved);
+  assert.match(read(), /unavailable/);
+  writeFileSync(path, content);
+  assert.match(read(), /changed/);
+  const source = evidence(s,id)[0].source_ref;
+  assert.equal(run(['purge','--source',source,'--confirm'], {cwd:s.acmeApi,data:s.data,config:s.configA}).status,0);
+  assert.match(read(), /unavailable/);
 });

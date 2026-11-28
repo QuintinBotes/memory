@@ -70,7 +70,7 @@ import { failureRecall, weakSignature } from './hooks/failure.ts';
 import { afterCompaction, pointOfAction, preCompact } from './hooks/point-of-action.ts';
 import { CODEX, fromCodex } from './hooks/agent.ts';
 import { promptRecall } from './hooks/prompt.ts';
-import { capture, captureWanted } from './capture/capture.ts';
+import { captureEvidence, capture, captureWanted } from './capture/capture.ts';
 import { costReport } from './capture/cost.ts';
 import { HOOK_BUSY_MS, openStore } from './store/db.ts';
 import { recordAudit } from './store/audit.ts';
@@ -1841,6 +1841,9 @@ async function main(argv: string[]): Promise<void> {
       return transcriptHook(data);
     case 'pre-compact':
       return preCompactHook(data);
+    case 'evidence':
+      if (rest.length !== 1) throw new Refusal('give one item id', 2);
+      return void console.log(captureEvidence(data, setUp(data), process.cwd(), rest[0]!));
     case 'capture':
       return captureCommand(rest, data);
     case 'purge':
