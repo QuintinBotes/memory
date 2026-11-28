@@ -1181,6 +1181,8 @@ function insertItem(db, item) {
   });
   return id;
 }
+var OWNER_APPROVED = `EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.author_role = 'owner')
+           OR EXISTS (SELECT 1 FROM audit_events a WHERE a.subject_id = items.id AND a.action = 'proposal_approved')`;
 var COLUMNS = `SELECT id, scope, type, statement, support, helped, wrong, contradictions,
   coalesce(reinforced_at, valid_from) AS reinforced, anchors_json,
   (SELECT source_ref FROM evidence e WHERE e.item_id = items.id ORDER BY captured_at, id LIMIT 1) AS source,
@@ -1416,16 +1418,11 @@ function headReader(cwd) {
 }
 var at = (a) => a.start === void 0 ? a.path : `${a.path}:${a.start}-${a.end ?? a.start}`;
 function transition(db, apply, audit) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  return inTransaction(db, () => {
     const changed = apply();
     if (changed) audit();
-    db.exec("COMMIT");
     return changed;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  });
 }
 function recheck(db, tenant, repository, cwd, { id, window = WINDOW, managed = false } = {}) {
   const result = { checked: 0, current: 0, stale: 0, restored: 0, staleItems: [] };
@@ -1608,7 +1605,8 @@ var DATA_CATEGORIES = [
   { id: "captureEvidence", since: 17, text: "Captured decisions can keep a local transcript path, file identity, record range and digest in their tenant. The evidence command reopens only those redacted records on request. Purging the evidence removes its locator." },
   { id: "linear", since: 17, text: "An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence." },
   { id: "localCapture", since: 17, text: "When automatic capture explicitly selects Ollama, the redacted transcript is sent only to the configured local model on loopback. It never falls back to a hosted model." },
-  { id: "handoff", since: 17, text: "A handoff you explicitly save stores the goal, completed check, next step, HEAD, time and a hash of the worktree path in the bound tenant. It expires after 48 hours and can be read and cleared from that worktree." }
+  { id: "handoff", since: 17, text: "A handoff you explicitly save stores the goal, completed check, next step, HEAD, time and a hash of the worktree path in the bound tenant. It expires after 48 hours and can be read and cleared from that worktree." },
+  { id: "links", since: 18, text: "The owner can record a dependency between two approved repository items. Links are stored with both endpoints in the tenant and are read on request. Purging either endpoint deletes the link." }
 ];
 var PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
 var uncovered = (config) => DATA_CATEGORIES.filter((c) => c.since > (config.consent?.version ?? 1));
@@ -3001,7 +2999,12 @@ var MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS handoffs (
     repository TEXT NOT NULL, worktree TEXT NOT NULL, revision TEXT NOT NULL, at TEXT NOT NULL, expires TEXT NOT NULL,
     head TEXT NOT NULL, goal TEXT NOT NULL, completed TEXT NOT NULL, next TEXT NOT NULL, PRIMARY KEY(repository,worktree)
-  );`
+  );`,
+  `CREATE TABLE IF NOT EXISTS item_links (
+    repository TEXT NOT NULL, src TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    dst TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, CHECK(src != dst), PRIMARY KEY(repository,src,dst)
+  );
+  CREATE INDEX IF NOT EXISTS idx_item_links_dst ON item_links(repository,dst);`
 ];
 var SECURE_DELETE = 6;
 var WRITE_BUSY_MS = 5e3;
@@ -4003,6 +4006,70 @@ async function similarities(data, context, config, query, items) {
   return { similarity: new Map([...stored].map(([id, v]) => [id, cosine(q, v)])) };
 }
 
+// src/recall/links.ts
+var MAX_NEIGHBORS = 10;
+function approvedHere(db, tenant, repository, id) {
+  return db.prepare(`SELECT 1 FROM items WHERE id=? AND tenant=? AND scope='repository' AND scope_key=?
+     AND quarantine IS NULL AND (${OWNER_APPROVED})`).get(id, tenant, repository) !== void 0;
+}
+function itemLinks(data, config, context, cwd, id, edit2) {
+  if (!covers(config, "links")) throw new Refusal("confirm item links with memory init --confirm");
+  const { tenant, repository } = context;
+  if (!tenant || !repository) {
+    if (edit2) throw new Refusal("links require a bound repository");
+    return "";
+  }
+  const file = tenantFile(data, tenant);
+  const db = openStore(file, false);
+  if (!db) {
+    if (edit2) throw new Refusal("link endpoints must be approved in this repository");
+    return "";
+  }
+  try {
+    const result = withRefreshLock(file, () => inTransaction(db, () => {
+      const instructions = loadInstructions(cwd, currentConfigDir(), config.instructionFiles);
+      const managed = managedBy(data, repository);
+      const visible2 = (target) => {
+        if (!approvedHere(db, tenant, repository, target)) return void 0;
+        recheck(db, tenant, repository, cwd, { id: target, managed });
+        const [item] = itemsById(db, [target]);
+        if (item && !judge(instructions, item.statement, item.anchors.map((a) => a.path))) return item;
+        return void 0;
+      };
+      if (edit2) {
+        if (edit2.remove) {
+          const { changes } = db.prepare("DELETE FROM item_links WHERE repository=? AND src=? AND dst=?").run(repository, id, edit2.to);
+          return changes ? "Link removed." : "No such link.";
+        }
+        if (id === edit2.to || !visible2(id) || !visible2(edit2.to)) throw new Refusal("give two distinct approved and current repository items");
+        db.prepare("INSERT OR IGNORE INTO item_links (repository,src,dst) VALUES (?,?,?)").run(repository, id, edit2.to);
+        return "Link saved.";
+      }
+      if (!visible2(id)) return "";
+      const edges = db.prepare(`SELECT dst AS target,'depends-on' AS direction FROM item_links WHERE repository=? AND src=?
+        UNION ALL SELECT src,'required-by' FROM item_links WHERE repository=? AND dst=? ORDER BY direction,target`);
+      const lines2 = [];
+      let output = "";
+      for (const edge of edges.iterate(repository, id, repository, id)) {
+        const item = visible2(String(edge.target));
+        if (!item) continue;
+        const citation = item.source === "remember" ? " (source: remember)" : "";
+        const line2 = safe(`${edge.direction} ${row(item).trimEnd()}${citation}`);
+        const next = fence(ITEMS_LABEL, [...lines2, line2, ""].join("\n"));
+        if (estimate(next) > (config.sessionBudget ?? DEFAULT_SESSION_BUDGET)) continue;
+        lines2.push(line2);
+        output = next;
+        if (lines2.length === MAX_NEIGHBORS) break;
+      }
+      return output;
+    }));
+    if (result === void 0) throw new Refusal("repository citations are being refreshed; retry the link operation");
+    return result;
+  } finally {
+    db.close();
+  }
+}
+
 // src/recall/related.ts
 import { isAbsolute as isAbsolute4, normalize as normalize2, relative as relative2 } from "node:path";
 function relatedTarget(cwd, target) {
@@ -4094,11 +4161,16 @@ var TOOLS = [
   },
   {
     name: "memory_get",
-    description: `One item with its evidence and anchor status, as rows, or as JSON with format "json". ${FACTS}`,
+    description: `Read one item by id, or up to eight selected ids within a total budget of 256 to 2000 estimated tokens. Batch results list whole items and eligible ids deferred for size. Use rows or JSON. ${FACTS}`,
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" }, format: { type: "string", enum: ["rows", "json"] } },
-      required: ["id"],
+      properties: {
+        id: { type: "string" },
+        ids: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", minLength: 1, maxLength: 40 } },
+        budget: { type: "integer", minimum: 256, maximum: 2e3 },
+        format: { type: "string", enum: ["rows", "json"] }
+      },
+      oneOf: [{ required: ["id"], not: { anyOf: [{ required: ["budget"] }, { required: ["ids"] }] } }, { required: ["ids"], not: { required: ["id"] } }],
       additionalProperties: false
     }
   },
@@ -4108,10 +4180,11 @@ var TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
+        id: { type: "string", description: "Read one hop of approved explicit dependencies from this item." },
         path_or_symbol: { type: "string", description: "A path relative to the repository root, or a symbol key path#name#kind; a directory matches everything under it." },
         depth: { type: "integer", minimum: 0, description: "How many path segments below the prefix to match; 0 is the prefix itself. Default: all." }
       },
-      required: ["path_or_symbol"],
+      oneOf: [{ required: ["path_or_symbol"] }, { required: ["id"] }],
       additionalProperties: false
     }
   },
@@ -4228,6 +4301,15 @@ async function searchHits(query, paths, data, config, context, cwd, session, rea
 `) };
 }
 function relatedTool(args, data, config, context, cwd) {
+  if (args["id"] !== void 0) {
+    if (args["depth"] !== void 0 || args["path_or_symbol"] !== void 0) throw new ToolError("give one item id or a path");
+    try {
+      return itemLinks(data, config, context, cwd, text2(args, "id")) || "No current links.";
+    } catch (error) {
+      if (error instanceof Refusal) throw new ToolError(error.message);
+      throw error;
+    }
+  }
   const target = relatedTarget(cwd, text2(args, "path_or_symbol"));
   if (target === null) throw new ToolError("path_or_symbol is a path inside the repository, or a symbol key path#name#kind");
   const depth = args["depth"];
@@ -4235,23 +4317,54 @@ function relatedTool(args, data, config, context, cwd) {
   return related(data, config, context, cwd, target, depth) || `No memory item is anchored at or under ${target}.`;
 }
 function get(args, data, context, cwd) {
-  const id = text2(args, "id");
   const format = args["format"] === void 0 ? "rows" : oneOf(args["format"], ["rows", "json"], "format");
+  if (args["ids"] !== void 0) return batchGet(args, format, data, context, cwd);
+  if (args["budget"] !== void 0) throw new ToolError("budget applies to batch reads");
+  const id = text2(args, "id");
   const found = itemDetail(data, context, cwd, id);
-  if (found === void 0) throw new ToolError(`no item ${id} here; memory_search finds the items this repository may see`);
+  if (!found) throw new ToolError(`no item ${id} here; memory_search finds the items this repository may see`);
+  return fence(ITEMS_LABEL, format === "json" ? safeJson(found.view) + "\n" : detailRows(found));
+}
+function batchGet(args, format, data, context, cwd) {
+  const ids = args["ids"];
+  if (args["id"] !== void 0 || !Array.isArray(ids) || ids.length < 1 || ids.length > 8 || !ids.every((id) => typeof id === "string" && id.trim() && id.length <= 40)) throw new ToolError("give one id or 1 to 8 ids of at most 40 characters each");
+  const budget = args["budget"] ?? 1e3;
+  if (typeof budget !== "number" || !Number.isInteger(budget) || budget < 256 || budget > 2e3) throw new ToolError("batch budget must be a whole number from 256 to 2000");
+  const visible2 = [...new Set(ids)].flatMap((id) => {
+    const item = itemDetail(data, context, cwd, id, budget + 1);
+    return item ? [item] : [];
+  });
+  const included = [];
+  const deferred = new Set(visible2.map((item) => item.row.id));
+  const render = () => {
+    const pending = visible2.map((item) => item.row.id).filter((id) => deferred.has(id));
+    const body2 = format === "json" ? safeJson({ items: included.map((item) => item.view), deferred: pending }) + "\n" : included.map(detailRows).join("") + (pending.length ? `Deferred for size: ${pending.map(safe).join(", ")}
+` : "");
+    return fence(ITEMS_LABEL, body2);
+  };
+  for (const item of visible2) {
+    if (item.evidence.length > budget) continue;
+    deferred.delete(item.row.id);
+    included.push(item);
+    if (estimate(render()) > budget) {
+      included.pop();
+      deferred.add(item.row.id);
+    }
+  }
+  return render();
+}
+function detailRows(found) {
   const { row: row4, evidence, anchors, status, anchorStatus, level, taint } = found;
-  if (format === "json") return fence(ITEMS_LABEL, `${safeJson(found.view)}
-`);
   const item = { ...row4, anchors, source: evidence[0]?.source ?? "", ...taint === "" ? {} : { taint } };
-  return fence(ITEMS_LABEL, [
+  return [
     leanRow(item),
     ...row4.rationale === null ? [] : [safe(`because: ${row4.rationale}`)],
     safe(`status ${status}${row4.status_reason === null ? "" : ` (${row4.status_reason})`} \xB7 confidence ${level} \xB7 support ${row4.support} \xB7 helped ${row4.helped} \xB7 wrong ${row4.wrong} \xB7 contradicted ${row4.contradictions} \xB7 anchor ${anchorStatus}`),
     ...evidence.map((e) => safe(`evidence: ${e.source} (${e.role}) ${e.capturedAt.slice(0, 10)}${e.agent === null ? "" : ` via ${e.agent}`}${e.taint === null ? "" : `, tainted by ${taintList(e.taint)}`}`))
   ].map((l) => `${l}
-`).join(""));
+`).join("");
 }
-function itemDetail(data, context, cwd, id) {
+function itemDetail(data, context, cwd, id, evidenceLimit = -1) {
   const found = first(data, context, (db, store) => {
     const checked = store.tenant === "" ? void 0 : withRefreshLock(store.file, () => recheck(db, store.tenant, context.repository, cwd, { id, managed: managedBy(data, context.repository) }));
     const row5 = db.prepare(
@@ -4259,7 +4372,7 @@ function itemDetail(data, context, cwd, id) {
          WHERE id = ? AND ${store.where} AND status NOT IN ('proposed', 'rejected') AND statement != ''`
     ).get(id, ...store.params);
     if (row5 === void 0) return void 0;
-    const evidence2 = db.prepare("SELECT source_ref AS source, author_role AS role, captured_at AS capturedAt, taint, CASE WHEN extractor LIKE 'mcp:%' THEN substr(extractor, 5) END AS agent FROM evidence WHERE item_id = ? ORDER BY captured_at, id").all(id);
+    const evidence2 = db.prepare("SELECT source_ref AS source, author_role AS role, captured_at AS capturedAt, taint, CASE WHEN extractor LIKE 'mcp:%' THEN substr(extractor, 5) END AS agent FROM evidence WHERE item_id = ? ORDER BY captured_at, id LIMIT ?").all(id, evidenceLimit);
     return { row: row5, evidence: evidence2, store, gone: checked?.staleItems.find((i) => i.id === id)?.reason };
   });
   if (found === void 0) return void 0;
@@ -4596,8 +4709,7 @@ function renew(db, id) {
 function setPin(db, id, pin) {
   return inTransaction(db, () => {
     const row4 = db.prepare(
-      `SELECT pinned_at, origin_trust, EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.author_role = 'owner')
-           OR EXISTS (SELECT 1 FROM audit_events a WHERE a.subject_id = items.id AND a.action = 'proposal_approved') AS owned
+      `SELECT pinned_at, origin_trust, ${OWNER_APPROVED} AS owned
          FROM items WHERE ${ACTIVE}`
     ).get(id);
     if (row4 === void 0) return "missing";
@@ -8996,6 +9108,9 @@ var USAGE = `usage: memory <command>
   transcript
       the SessionEnd and PostCompact hook, with the transcripts opt-in on: records the transcript's path (never its text),
       or a compaction's redacted summary as an episode; the next session start or sweep reads the corrections
+  link <id> depends-on <id> | unlink <id> depends-on <id>
+  related --id <id>
+      read up to ten approved dependencies or dependents, within the session budget
   evidence <item-id>
       read the original redacted records for a captured decision
   handoff save --goal <text> --done <text> --next <text> [--replace <revision>]
@@ -9747,6 +9862,12 @@ async function decideCommand(args, data, cwd, decision) {
   console.log(done);
 }
 function relatedCommand(args, data, cwd) {
+  if (args[0] === "--id") {
+    if (args.length !== 2) throw new Refusal("give one item id", 2);
+    const config2 = setUp(data);
+    if (config2.recallOff) return void console.error("Recall is off.");
+    return void process.stdout.write(itemLinks(data, config2, resolveContext(cwd, config2, currentConfigDir()), cwd, args[1]) || "No current links.\n");
+  }
   const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { depth: { type: "string" } } });
   if (positionals.length !== 1) throw new Refusal("give one path or symbol", 2);
   if (values.depth !== void 0 && !/^\d+$/.test(values.depth)) throw new Refusal("--depth takes a whole number", 2);
@@ -10432,6 +10553,12 @@ async function main(argv) {
       return transcriptHook(data);
     case "pre-compact":
       return preCompactHook(data);
+    case "link":
+    case "unlink": {
+      if (rest.length !== 3 || rest[1] !== "depends-on") throw new Refusal("use link or unlink <id> depends-on <id>", 2);
+      const config = setUp(data);
+      return void console.log(itemLinks(data, config, resolveContext(process.cwd(), config, currentConfigDir()), process.cwd(), rest[0], { to: rest[2], remove: command === "unlink" }));
+    }
     case "handoff":
       return void console.log(handoff(rest, data, setUp(data), process.cwd()));
     case "evidence":

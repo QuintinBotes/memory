@@ -1,3 +1,4 @@
+import { OWNER_APPROVED } from '../items.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { organisationTerms, type Config } from '../config.ts';
 import { ownerOf, type Context } from '../context.ts';
@@ -269,8 +270,7 @@ export function setPin(db: DatabaseSync, id: string, pin: boolean): 'done' | 'al
   return inTransaction(db, () => {
     const row = db
       .prepare(
-        `SELECT pinned_at, origin_trust, EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.author_role = 'owner')
-           OR EXISTS (SELECT 1 FROM audit_events a WHERE a.subject_id = items.id AND a.action = 'proposal_approved') AS owned
+        `SELECT pinned_at, origin_trust, ${OWNER_APPROVED} AS owned
          FROM items WHERE ${ACTIVE}`,
       )
       .get(id) as { pinned_at: string | null; origin_trust: string; owned: number } | undefined;

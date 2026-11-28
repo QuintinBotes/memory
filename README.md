@@ -905,6 +905,10 @@ repository that matches no tenant is skipped: no model call, nothing written.
 deterministic filter the tests use; `apiModel` is the Claude Haiku alias;
 `skipTainted` (default `false`) is described above.
 
+## Links between approved items
+
+Use `memory link <policy-id> depends-on <hazard-id>` to connect items in different parts of the same repository. Both endpoints must be current and either owner-stated or explicitly approved. Use `memory related --id <id>` or `memory_related({"id":"..."})` to follow one hop. Rows label the outgoing direction `depends-on` and the incoming direction `required-by`. Only visible, rechecked endpoints are returned, within the session budget and a maximum of ten neighbors. Use `memory unlink <policy-id> depends-on <hazard-id>` to remove a dependency. Existing path lookup keeps its own behavior.
+
 ## What agents can do
 
 The plugin runs an MCP server with five tools. None of them can approve,
@@ -934,6 +938,7 @@ reject, purge or change the configuration, and nothing they write is active.
   advisory fence do not change.
 - `memory_get(id, format?)` returns one item whole, with its evidence and
   anchor status, as rows or as JSON with `format: "json"`.
+- `memory_get({"ids":["m-...","m-..."],"format":"json","budget":1000})` reads up to eight selected IDs in request order. The aggregate budget covers the fence, whole item details and any IDs deferred for size, from 256 to 2,000 estimated tokens (default 1,000). Duplicate IDs count once. Unavailable IDs are omitted. JSON returns `items` and `deferred`. Retry a deferred ID individually for its full evidence.
 - `memory_related(path_or_symbol, depth?)` returns every active item anchored
   at or under a path of this repository (a directory matches everything below
   it; a symbol key `path#name#kind` matches that symbol and what it prefixes),
