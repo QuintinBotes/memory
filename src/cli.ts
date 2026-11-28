@@ -47,6 +47,8 @@ import { appendInjections, injectionLock, logWithheld } from './store/injections
 import { PROPOSALS_LABEL, fence } from './render/rows.ts';
 import { PLAN_VERSION, buildConsentPlan, covers, uncovered } from './consent/plan.ts';
 import { executePurge, previewPurge, PurgeResidueError, type PurgeScope } from './consent/purge.ts';
+import { handoff } from './handoff.ts';
+import { importLinear } from './import/linear.ts';
 import { importSilos } from './import/import.ts';
 import { SYMBOL_KEY } from './import/silos.ts';
 import { renderReport, tenantReport, testCoverage } from './report/report.ts';
@@ -70,7 +72,7 @@ import { failureRecall, weakSignature } from './hooks/failure.ts';
 import { afterCompaction, pointOfAction, preCompact } from './hooks/point-of-action.ts';
 import { CODEX, fromCodex } from './hooks/agent.ts';
 import { promptRecall } from './hooks/prompt.ts';
-import { capture, captureWanted } from './capture/capture.ts';
+import { captureEvidence, capture, captureWanted } from './capture/capture.ts';
 import { costReport } from './capture/cost.ts';
 import { HOOK_BUSY_MS, openStore } from './store/db.ts';
 import { recordAudit } from './store/audit.ts';
@@ -247,6 +249,11 @@ const USAGE = `usage: memory <command>
   transcript
       the SessionEnd and PostCompact hook, with the transcripts opt-in on: records the transcript's path (never its text),
       or a compaction's redacted summary as an episode; the next session start or sweep reads the corrections
+  evidence <item-id>
+      read the original redacted records for a captured decision
+  handoff save --goal <text> --done <text> --next <text> [--replace <revision>]
+  handoff read | clear
+      save, inspect or clear this worktree's 48-hour handoff
   capture [--foreground]
       the Stop and SessionEnd hook: a filter model reads the redacted session transcript and keeps lessons and decisions
       as active items, merging repeats as evidence. Detaches at once so the hook returns; --foreground waits and reports.
@@ -758,7 +765,17 @@ function reportCommand(args: string[], data: string): void {
 }
 
 async function importCommand(args: string[], data: string): Promise<void> {
-  const { values } = parseArgs({ args, options: { 'dry-run': { type: 'boolean' }, orbit: { type: 'boolean' }, scf: { type: 'boolean' }, shared: { type: 'boolean' } } });
+  const { values } = parseArgs({ args, options: { 'dry-run': { type: 'boolean' }, linear: { type: 'string' }, workspace: { type: 'string' }, project: { type: 'string' }, tenant: { type: 'string' }, repo: { type: 'string' }, confirm: {type:'boolean'}, orbit: { type: 'boolean' }, scf: { type: 'boolean' }, shared: { type: 'boolean' } } });
+  if (values.linear !== undefined) {
+    const config = setUp(data);
+    const ctx = resolveContext(process.cwd(), config, currentConfigDir());
+    if (!covers(config,'linear') || !ctx.tenant || !ctx.repository || values.tenant !== ctx.tenant || values.repo !== ctx.repository ||
+        !values.workspace || !values.project || values.scf || values.shared || values.orbit || (values.confirm && values['dry-run']))
+      throw new Refusal('select the bound --tenant and --repo and the export workspace and project; confirm consent with memory init');
+    console.log(JSON.stringify(importLinear(data, ctx.tenant, ctx.repository, values.workspace, values.project, values.linear, values.confirm === true)));
+    return;
+  }
+  if (values.workspace || values.project || values.confirm || values.tenant || values.repo) throw new Refusal('those mapping options require --linear',2);
   if (values.scf === true) {
     if (values['dry-run'] === true || values.orbit === true || values.shared === true) throw new Refusal('usage: memory import --scf', 2);
     return scfImport(setUp(data), data, process.cwd());
@@ -1638,7 +1655,7 @@ function purge(args: string[], data: string, cwd: string): void {
   if (values.all === true || days !== undefined || values.item !== undefined || values.source !== undefined || repository !== undefined) files.push(personFile(data));
 
   const report: Record<string, ReturnType<typeof previewPurge>> = {};
-  const total = { items: 0, evidence: 0, returnedToProposed: 0, returnedToProposedIds: [] as string[], checks: [] as string[], episodes: 0, episodesByRepository: {} as Record<string, number>, episodesNotAttributable: 0 };
+  const total = { items: 0, evidence: 0, returnedToProposed: 0, returnedToProposedIds: [] as string[], checks: [] as string[], episodes: 0, handoffs: 0, episodesByRepository: {} as Record<string, number>, episodesNotAttributable: 0 };
   const keptNotAttributable: string[] = [];
   const residue: string[] = [];
   for (const file of files) {
@@ -1653,6 +1670,7 @@ function purge(args: string[], data: string, cwd: string): void {
       total.returnedToProposedIds.push(...r.returnedToProposedIds);
       total.checks.push(...r.checks);
       total.episodes += r.episodes;
+      total.handoffs += r.handoffs;
       total.episodesNotAttributable += r.episodesNotAttributable;
       for (const [repo, n] of Object.entries(r.episodesByRepository)) total.episodesByRepository[repo] = (total.episodesByRepository[repo] ?? 0) + n;
       // --repo keeps what it cannot attribute; the command that removes them is the tenant's own purge.
@@ -1841,6 +1859,11 @@ async function main(argv: string[]): Promise<void> {
       return transcriptHook(data);
     case 'pre-compact':
       return preCompactHook(data);
+    case 'handoff':
+      return void console.log(handoff(rest, data, setUp(data), process.cwd()));
+    case 'evidence':
+      if (rest.length !== 1) throw new Refusal('give one item id', 2);
+      return void console.log(captureEvidence(data, setUp(data), process.cwd(), rest[0]!));
     case 'capture':
       return captureCommand(rest, data);
     case 'purge':

@@ -104,6 +104,10 @@ function captureCheck(config: Config, data: string, env: NodeJS.ProcessEnv): Che
   const last = lastCapture(data);
   if (!settings.enabled) return off('capture', `capture.enabled is false in config.json; ${last}`, `set "capture": { "enabled": true } in ${configPath(data)}`);
   if (uncovered(config).some((c) => c.id === 'capture')) return fail('capture', `your consent does not cover capture yet; ${last}`, 'memory init --confirm');
+  if (settings.model === 'ollama') {
+    if (uncovered(config).some(c => c.id === 'localCapture')) return fail('capture', 'local capture needs consent', 'memory init --confirm');
+    return ok('capture', `local Ollama model ${settings.localModel} at ${settings.url}; ${last}`);
+  }
   if (settings.model !== 'haiku') return ok('capture', `filter ${settings.model}; ${last}`);
   if ((env['ANTHROPIC_API_KEY'] ?? '') !== '') return ok('capture', `ANTHROPIC_API_KEY set; ${last}`);
   if (onPath('claude', env)) return ok('capture', `through the Claude Code login (claude on PATH); ${last}`);

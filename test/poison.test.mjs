@@ -727,6 +727,7 @@ const PATHS = {
   'src/capture/failures.ts': 'failure repair proposals from sessions and CI: P16',
   'src/capture/transcripts.ts': 'the owner\'s corrections in transcripts: P17',
   'src/capture/seed.ts': 'proposals from commit history: P21',
+  'src/import/linear.ts': 'selected, scoped and checked records: test/linear.test.mjs',
   'src/import/import.ts': 'auto memory, Codex memory and silo import: P10, P11, P20; the shared file: P19',
   'src/eval/poison.ts': 'eval poison replays every family above in its own throwaway store, never the owner store',
   'src/eval/replay.ts': 'eval replay builds a throwaway store from pull requests, never the owner store',

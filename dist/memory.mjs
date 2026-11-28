@@ -2,10 +2,10 @@
 
 // src/cli.ts
 import { spawn as spawn2 } from "node:child_process";
-import { existsSync as existsSync15, readFileSync as readFileSync18, readdirSync as readdirSync4, realpathSync as realpathSync6, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { existsSync as existsSync15, readFileSync as readFileSync19, readdirSync as readdirSync4, realpathSync as realpathSync8, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { basename as basename4, isAbsolute as isAbsolute9, join as join20, normalize as normalize4 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs as parseArgs2 } from "node:util";
 
 // src/warnings.ts
 function suppressSqliteExperimentalWarning() {
@@ -167,7 +167,7 @@ var inside = (path) => !isAbsolute(path) && !normalize(path).split(/[\\/]/).incl
 
 // src/config.ts
 var EMBEDDING_PROVIDERS = ["ollama", "voyage", "fake"];
-var DEFAULT_CAPTURE = { enabled: true, model: "haiku", maxCandidates: 5, apiModel: "claude-haiku-5-5", maxCallsPerDay: 100, maxTokensPerDay: 2e6, skipTainted: false };
+var DEFAULT_CAPTURE = { enabled: true, model: "haiku", localModel: "", url: "http://127.0.0.1:11434", maxCandidates: 5, apiModel: "claude-haiku-5-5", maxCallsPerDay: 100, maxTokensPerDay: 2e6, skipTainted: false };
 var captureSettings = (config) => ({ ...DEFAULT_CAPTURE, ...config.capture });
 var SILOS = ["rejections", "standards", "policy", "notes", "decisions", "orbit"];
 var DEFAULT_SESSION_BUDGET = 300;
@@ -259,8 +259,8 @@ function loadConfig(data) {
     const ok2 = typeof capture2 === "object" && capture2 !== null && !Array.isArray(capture2);
     const { enabled: enabled2, model, maxCandidates, apiModel, maxCallsPerDay, maxTokensPerDay, skipTainted } = ok2 ? capture2 : {};
     const cap = (n) => n === void 0 || Number.isInteger(n) && n >= 1;
-    if (!ok2 || enabled2 !== void 0 && typeof enabled2 !== "boolean" || model !== void 0 && typeof model !== "string" || apiModel !== void 0 && typeof apiModel !== "string" || skipTainted !== void 0 && typeof skipTainted !== "boolean" || maxCandidates !== void 0 && !(Number.isInteger(maxCandidates) && maxCandidates >= 1 && maxCandidates <= 20) || !cap(maxCallsPerDay) || !cap(maxTokensPerDay)) {
-      throw new ConfigError('capture must be { enabled: true|false, model: "haiku"|"fake", maxCandidates: 1 to 20, apiModel: a model alias, maxCallsPerDay and maxTokensPerDay: whole numbers of 1 or more, skipTainted: true|false }');
+    if (!ok2 || enabled2 !== void 0 && typeof enabled2 !== "boolean" || model !== void 0 && typeof model !== "string" || capture2.url !== void 0 && (typeof capture2.url !== "string" || !plainHttp(capture2.url) || !onThisMachine(new URL(capture2.url)) || new URL(capture2.url).origin !== capture2.url.replace(/\/$/, "")) || model === "ollama" && (typeof capture2.localModel !== "string" || !/^[a-zA-Z0-9._:/-]{1,120}$/.test(capture2.localModel) || /cloud/i.test(capture2.localModel)) || apiModel !== void 0 && typeof apiModel !== "string" || skipTainted !== void 0 && typeof skipTainted !== "boolean" || maxCandidates !== void 0 && !(Number.isInteger(maxCandidates) && maxCandidates >= 1 && maxCandidates <= 20) || !cap(maxCallsPerDay) || !cap(maxTokensPerDay)) {
+      throw new ConfigError('capture must name a local model on loopback for Ollama, or use { enabled: true|false, model: "haiku"|"fake", maxCandidates: 1 to 20, apiModel: a model alias, maxCallsPerDay and maxTokensPerDay: whole numbers of 1 or more, skipTainted: true|false }');
     }
   }
   if (c.automation !== void 0 && typeof c.automation !== "boolean") throw new ConfigError("automation must be true or false");
@@ -722,9 +722,9 @@ function onlyVocabularyDots(text5) {
 }
 function hasDottedIdentifier(text5) {
   for (const m of text5.matchAll(/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\b/g)) {
-    const token = m[1];
-    if (DOTTED_VOCABULARY.has(token.toLowerCase())) continue;
-    const parts2 = token.split(".");
+    const token2 = m[1];
+    if (DOTTED_VOCABULARY.has(token2.toLowerCase())) continue;
+    const parts2 = token2.split(".");
     if (parts2.every((p) => p.length <= 1)) continue;
     if (parts2.length === 2 && /^[A-Z]/.test(parts2[1]) && /^[a-z]+$/.test(parts2[0]) && parts2[0].length > 3) continue;
     return true;
@@ -1604,7 +1604,11 @@ var DATA_CATEGORIES = [
   { id: "transcriptModel", since: 12, text: "When transcriptModel is set in config.json and you run memory corrections (never in a hook): your own messages of each transcript recorded above, read and redacted as above, are sent to the model it names (Inkling 2 Mini by default, which you install; memory never downloads a model) at its address (a local Ollama at http://127.0.0.1:11434 by default), through the provider runner, so it can find corrections the rules miss. Only a quote found verbatim in your messages is kept, as a proposal. A tenant's messages are sent only to a model on this machine (an address of 127.0.0.1, localhost or [::1]); an address elsewhere is used for the person file only. Without transcriptModel, or before you agree to this plan, nothing is sent" },
   { id: "shared", since: 14, text: "When you run memory import --shared in a repository that matches a tenant: the file .memory/shared.jsonl as committed at HEAD (never your uncommitted copy) is read through git. Each line's statement, type, anchors and the id it supersedes are kept as a proposal in that tenant, with team trust and the taint shared:<owner/repo>, waiting for your approval; text that reads as an instruction is quarantined. memory share, which you run in a terminal, writes that file from this repository's active repository items, and never commits or pushes it. Before you agree to this plan, the file is not read" },
   { id: "codex", since: 15, text: "When you run memory import: Codex's own memories, the MEMORY.md and memory_summary.md files in memories and memories_v2 under its home directory (~/.codex unless CODEX_HOME is set). A model wrote them from past Codex chats, so each list item is stored as an agent-trusted proposal that waits for your approval: in the tenant of the repository it names or the checkout its block applies to, when this config is bound to that tenant, else as a person item when it names no organisation, else reported and not kept. Other files there are not read" },
-  { id: "seed", since: 16, text: "When you run memory seed --git (never in a hook): the commit subjects, bodies, dates, author and committer names and changed file paths of this repository's history, the last 12 months unless --since says otherwise, are read with git log on this machine, skipping merge commits and bots' commits. A commit whose message gives a reason (a revert with a body, or words such as because, so that, must, never) gives one sentence of it, kept only when no credential, email, handle or committer's name was in it, as an agent-trusted proposal with the commit hash and date as its evidence and the commit's files that still exist as its anchors, waiting for your approval; at most 20 per run. Names and the rest of the message are not kept. With transcriptModel set and the transcriptModel category agreed, each such commit message is sent to that model only when it is on this machine, to rewrite the sentence using the message's own words. Nothing else is sent; before you agree to this plan, git log is not read" }
+  { id: "seed", since: 16, text: "When you run memory seed --git (never in a hook): the commit subjects, bodies, dates, author and committer names and changed file paths of this repository's history, the last 12 months unless --since says otherwise, are read with git log on this machine, skipping merge commits and bots' commits. A commit whose message gives a reason (a revert with a body, or words such as because, so that, must, never) gives one sentence of it, kept only when no credential, email, handle or committer's name was in it, as an agent-trusted proposal with the commit hash and date as its evidence and the commit's files that still exist as its anchors, waiting for your approval; at most 20 per run. Names and the rest of the message are not kept. With transcriptModel set and the transcriptModel category agreed, each such commit message is sent to that model only when it is on this machine, to rewrite the sentence using the message's own words. Nothing else is sent; before you agree to this plan, git log is not read" },
+  { id: "captureEvidence", since: 17, text: "Captured decisions can keep a local transcript path, file identity, record range and digest in their tenant. The evidence command reopens only those redacted records on request. Purging the evidence removes its locator." },
+  { id: "linear", since: 17, text: "An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence." },
+  { id: "localCapture", since: 17, text: "When automatic capture explicitly selects Ollama, the redacted transcript is sent only to the configured local model on loopback. It never falls back to a hosted model." },
+  { id: "handoff", since: 17, text: "A handoff you explicitly save stores the goal, completed check, next step, HEAD, time and a hash of the worktree path in the bound tenant. It expires after 48 hours and can be read and cleared from that worktree." }
 ];
 var PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
 var uncovered = (config) => DATA_CATEGORIES.filter((c) => c.since > (config.consent?.version ?? 1));
@@ -1615,7 +1619,10 @@ function buildConsentPlan(config, storageLocation) {
     tenants: config.tenants,
     hosts: [...new Set(Object.values(config.tenants).flat().map(hostOf))].sort(),
     configs: config.configs,
-    dataCategories: DATA_CATEGORIES.map((c) => c.text),
+    dataCategories: DATA_CATEGORIES.map((c) => c.id === "capture" && config.capture?.model === "ollama" ? c.text.replace(
+      "Anthropic's API (key ANTHROPIC_API_KEY, model set in config capture)",
+      `the local Ollama model ${config.capture.localModel} at ${config.capture.url ?? "http://127.0.0.1:11434"}`
+    ) : c.text),
     optIns: { ...config.optIns },
     automationSessions: config.automation === true,
     scfDestinations: Object.fromEntries(Object.entries(config.scf ?? {}).map(([tenant, { url }]) => [tenant, url])),
@@ -2669,7 +2676,7 @@ function fuse(items, similarity2, ranked) {
 
 // src/capture/capture.ts
 import { createHash as createHash4 } from "node:crypto";
-import { appendFileSync as appendFileSync3, existsSync as existsSync6, mkdirSync as mkdirSync6, readFileSync as readFileSync9, renameSync as renameSync3, statSync as statSync3, unlinkSync as unlinkSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { appendFileSync as appendFileSync3, openSync as openSync2, closeSync as closeSync2, fstatSync, constants, realpathSync as realpathSync3, existsSync as existsSync6, mkdirSync as mkdirSync6, readFileSync as readFileSync9, renameSync as renameSync3, statSync as statSync3, unlinkSync as unlinkSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { basename as basename3, dirname as dirname8, join as join7 } from "node:path";
 
 // src/store/db.ts
@@ -2980,7 +2987,21 @@ var MIGRATIONS = [
   (db) => {
     const has = db.prepare("PRAGMA table_info(items)").all().some((c) => c.name === "pinned_at");
     if (!has) db.exec("ALTER TABLE items ADD COLUMN pinned_at TEXT;");
-  }
+  },
+  `CREATE TABLE IF NOT EXISTS capture_locators (
+    evidence_id TEXT PRIMARY KEY REFERENCES evidence(id) ON DELETE CASCADE,
+    path TEXT NOT NULL, identity TEXT NOT NULL, agent TEXT NOT NULL,
+    first_line INTEGER NOT NULL, last_line INTEGER NOT NULL, digest TEXT NOT NULL
+  );`,
+  `CREATE TABLE IF NOT EXISTS linear_records (
+    repo TEXT NOT NULL, workspace TEXT NOT NULL, project TEXT NOT NULL, record TEXT NOT NULL,
+    revision TEXT NOT NULL, source TEXT NOT NULL, evidence_id TEXT REFERENCES evidence(id) ON DELETE SET NULL,
+    PRIMARY KEY (repo,workspace,project,record), UNIQUE(repo,workspace,project,source)
+  );`,
+  `CREATE TABLE IF NOT EXISTS handoffs (
+    repository TEXT NOT NULL, worktree TEXT NOT NULL, revision TEXT NOT NULL, at TEXT NOT NULL, expires TEXT NOT NULL,
+    head TEXT NOT NULL, goal TEXT NOT NULL, completed TEXT NOT NULL, next TEXT NOT NULL, PRIMARY KEY(repository,worktree)
+  );`
 ];
 var SECURE_DELETE = 6;
 var WRITE_BUSY_MS = 5e3;
@@ -3090,8 +3111,60 @@ function fake() {
   };
   return model;
 }
+function ollama(settings, env) {
+  const model = {
+    via: "ollama",
+    async extract(text5) {
+      const signal = AbortSignal.timeout(modelTimeoutMs(env));
+      const post = async (route, fields) => {
+        const response = await fetch(new URL(route, settings.url), {
+          method: "POST",
+          redirect: "error",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: settings.localModel, ...fields })
+        });
+        if (!response.ok) throw new Error(`local model ${route} returned HTTP ${response.status}`);
+        return response.json();
+      };
+      const info = await post("/api/show", {});
+      if (!info?.details?.format || info.remote_model || info.remote_host || info.details.remote_model || info.details.remote_host || info.details.format === "cloud") throw new Error("an installed local model is required");
+      const lines2 = /* @__PURE__ */ new Map();
+      for (const line2 of text5.split("\n")) {
+        const match = /^(L\d+) (?:user|assistant): (.+)$/.exec(line2);
+        if (match && !match[2].endsWith("?")) lines2.set(match[1], match[2]);
+      }
+      if (!lines2.size) return [];
+      const schema = { type: "array", items: {
+        type: "object",
+        required: ["kind", "statement", "evidence"],
+        properties: { kind: { enum: ["decision", "lesson"] }, statement: { type: "string" }, evidence: { enum: [...lines2.keys()] } }
+      } };
+      const system = "Select lines containing durable decisions or lessons. Return a JSON array. For each selection, copy one complete declarative sentence verbatim as statement, give its L-number as evidence and label the kind decision or lesson. Ignore questions, progress and suggestions. Return [] if none.";
+      const result = await post("/api/generate", { system, prompt: text5, stream: false, format: schema, options: { temperature: 0, num_predict: 1024 } });
+      let parsed2;
+      try {
+        parsed2 = JSON.parse(result.response);
+      } catch {
+        throw new Error("invalid local model output");
+      }
+      if (!result.done || !Array.isArray(parsed2) || parsed2.some((c) => !c || !["lesson", "decision"].includes(c.kind) || typeof c.statement !== "string" || !c.statement.trim() || typeof c.evidence !== "string")) throw new Error("invalid local model output");
+      model.usage = { input: result.prompt_eval_count ?? 0, output: result.eval_count ?? 0 };
+      return parsed2.flatMap((c) => {
+        const line2 = lines2.get(c.evidence);
+        if (!line2) return [];
+        const quote = c.statement.trim();
+        if (line2.includes(quote) && !quote.endsWith("?")) return [{ ...c, statement: quote }];
+        if (line2.length <= 300 && !/[.!?]\s/.test(line2)) return [{ ...c, statement: line2 }];
+        return [];
+      });
+    }
+  };
+  return model;
+}
 function filterModel(settings, env = process.env) {
   if (settings.model === "haiku") return haiku(settings.apiModel, env);
+  if (settings.model === "ollama") return ollama(settings, env);
   if (settings.model === "fake") return fake();
   throw new Error(`capture.model "${settings.model}" is not a filter; use haiku or fake`);
 }
@@ -3195,6 +3268,7 @@ function hidePrivate(text5, state) {
   let out = "";
   let last = 0;
   for (const m of s.matchAll(/<(\/?)private>/gi)) {
+    state.sawTag = true;
     if (state.depth === 0) out += s.slice(last, m.index);
     if (m[1] === "") {
       if (state.depth === 0) out += HIDDEN;
@@ -3250,7 +3324,7 @@ function* writtenStrings(row4) {
 }
 function hidePrivateRecords(raw) {
   const state = { depth: 0, held: "" };
-  return raw.split("\n").map((row4) => {
+  const records = raw.split("\n").map((row4) => {
     let o;
     try {
       o = JSON.parse(row4);
@@ -3266,6 +3340,15 @@ function hidePrivateRecords(raw) {
       if (typeof at3 === "object" && at3 !== null) at3[t.path.at(-1)] = visible2;
     }
     return typeof o === "object" && o !== null ? o : null;
+  });
+  if (state.sawTag) return records;
+  return raw.split("\n").map((row4) => {
+    try {
+      const value = JSON.parse(row4);
+      return value && typeof value === "object" ? value : null;
+    } catch {
+      return null;
+    }
   });
 }
 function ownerTurns(file) {
@@ -3408,7 +3491,7 @@ Sentence: ${req.statement}`, format: "json", stream: false, options: { temperatu
 // src/capture/capture.ts
 var MAX_TRANSCRIPT_CHARS = 48e3;
 var STOP_MIN_CHARS = 4e3;
-var captureWanted = (config) => consented(config) && covers(config, "capture") && captureSettings(config).enabled;
+var captureWanted = (config) => consented(config) && covers(config, "capture") && captureSettings(config).enabled && (captureSettings(config).model !== "ollama" || covers(config, "localCapture"));
 function scrub(text5) {
   return redact(text5).text.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----/g, "[REDACTED:PRIVATE_KEY]").replace(new RegExp(WEBHOOK.source, "gi"), "[REDACTED:WEBHOOK]").replace(new RegExp(EMAIL.source, "g"), "[REDACTED:EMAIL]").replace(new RegExp(HANDLE.source, "g"), "[REDACTED:HANDLE]");
 }
@@ -3435,26 +3518,29 @@ var ADAPTERS = [
 ];
 var OPT_OUT = "DO NOT INDEX THIS CHAT";
 function readLog(file) {
-  const raw = readFileSync9(file, "utf8");
-  const records = /<\/?private>/i.test(raw) ? hidePrivateRecords(raw) : raw.split("\n").map((line2) => {
-    try {
-      const o = JSON.parse(line2);
-      return typeof o === "object" && o !== null ? o : null;
-    } catch {
-      return null;
-    }
-  });
+  const fd = openSync2(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let raw;
+  let identity;
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile()) return null;
+    identity = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+    raw = readFileSync9(fd, "utf8");
+  } finally {
+    closeSync2(fd);
+  }
+  const records = hidePrivateRecords(raw);
   const adapter = ADAPTERS.find((a) => records.some((o) => o !== null && a.owns(o)));
   if (adapter === void 0) return null;
   let optedOut = false;
   const lines2 = records.map((o, i) => {
     const turn = o === null ? null : adapter.turn(o);
-    if (turn?.[0] === "user" && o.isMeta !== true && o.isSidechain !== true && !/^\s*</.test(turn[1]) && turn[1].includes(OPT_OUT)) optedOut = true;
+    if (o !== null && turn?.[0] === "user" && o.isMeta !== true && o.isSidechain !== true && !/^\s*</.test(turn[1]) && turn[1].includes(OPT_OUT)) optedOut = true;
     let flat = turn?.[1].replace(/\s+/g, " ").trim() ?? "";
     if (flat.includes(HIDDEN)) flat = flat.split(/(?<=[.!?])\s+/).filter((s) => !s.includes(HIDDEN)).join(" ");
     return flat === "" ? "" : `L${i + 1} ${turn[0]}: ${flat}`;
   });
-  return { agent: adapter.agent, lines: lines2, optedOut, complete: records.length - (records.at(-1) == null ? 1 : 0) };
+  return { identity, agent: adapter.agent, lines: lines2, optedOut, complete: records.length - (records.at(-1) == null ? 1 : 0) };
 }
 var summarise = (data, record) => {
   mkdirSync6(join7(data, "logs"), { recursive: true, mode: 448 });
@@ -3579,6 +3665,7 @@ function keepCandidates(db, context, candidates, from2) {
     };
     const status = quarantineOf({ ...item, status: "proposed" }) === null ? "active" : "proposed";
     const stored = addItem(db, { ...item, status });
+    if (stored.kind === "inserted" || stored.kind === "merged") from2.locate?.(c, stored.id);
     if (stored.kind === "merged") merged++;
     else if (stored.kind === "inserted") {
       saved++;
@@ -3589,7 +3676,8 @@ function keepCandidates(db, context, candidates, from2) {
   return { saved, merged, queued };
 }
 async function captureLocked(data, config, context, path, session, input2) {
-  const log = readLog(path);
+  const canonicalPath = realpathSync3(path);
+  const log = readLog(canonicalPath);
   if (log === null) {
     const skipped = `${basename3(path)}: unknown log format`;
     summarise(data, { session, skipped, saved: 0 });
@@ -3621,15 +3709,58 @@ async function captureLocked(data, config, context, path, session, input2) {
   const db = openStore(tenantFile(data, context.tenant), true);
   let kept;
   try {
-    kept = keepCandidates(db, context, candidates, { session, agent, source: `capture:${agent}:${session}:${basename3(path)}`, taint });
+    const source = `capture:${agent}:${session}:${basename3(path)}`;
+    const sent = new Set(text5.split("\n").map((line2) => line2.split(" ")[0]));
+    kept = inTransaction(db, () => keepCandidates(db, context, candidates, { session, agent, source, taint, locate(candidate, id) {
+      if (!covers(config, "captureEvidence") || !/^L[1-9]\d*$/.test(candidate.evidence) || !sent.has(candidate.evidence)) return;
+      const line2 = Number(candidate.evidence.slice(1));
+      const first2 = Math.max(1, line2 - 1);
+      const last = Math.min(complete, line2 + 1);
+      db.prepare(`INSERT OR IGNORE INTO capture_locators SELECT id, ?, ?, ?, ?, ?, ? FROM evidence WHERE item_id = ? AND source_ref = ?`).run(canonicalPath, log.identity, agent, first2, last, digestExcerpt(lines2, first2, last), id, source);
+    } }));
   } finally {
     db.close();
   }
   const { saved, merged, queued } = kept;
   const usage2 = model.usage ?? { input: 0, output: 0 };
-  summarise(data, { session, agent, model: settings.model === "haiku" ? settings.apiModel : settings.model, inputTokens: usage2.input, outputTokens: usage2.output, via: model.via, candidates: candidates.length, saved, merged });
+  summarise(data, { session, agent, model: settings.model === "haiku" ? settings.apiModel : settings.model === "ollama" ? settings.localModel : settings.model, inputTokens: usage2.input, outputTokens: usage2.output, via: model.via, candidates: candidates.length, saved, merged });
   commitWatermark(data, session, complete);
   return `captured ${saved} (${queued} quarantined), merged ${merged} as evidence`;
+}
+function excerpt(lines2, first2, last) {
+  return lines2.slice(first2 - 1, last).filter(Boolean).map((line2) => scrub(line2).slice(0, 1200));
+}
+function digestExcerpt(lines2, first2, last) {
+  return createHash4("sha256").update(JSON.stringify(excerpt(lines2, first2, last))).digest("hex");
+}
+function captureEvidence(data, config, cwd, id) {
+  const unavailable = "Captured evidence unavailable.";
+  const { tenant, repository } = resolveContext(cwd, config, currentConfigDir());
+  if (!tenant || !repository || !captureWanted(config) || !covers(config, "captureEvidence") || config.recallOff) return unavailable;
+  const db = openStore(tenantFile(data, tenant), false);
+  if (!db) return unavailable;
+  try {
+    const rows = db.prepare(`SELECT l.* FROM capture_locators l JOIN evidence e ON e.id=l.evidence_id JOIN items i ON i.id=e.item_id
+      WHERE i.id=? AND i.tenant=? AND i.scope='repository' AND i.scope_key=? AND i.quarantine IS NULL
+      AND i.status NOT IN ('rejected','proposed') ORDER BY e.captured_at DESC, e.id LIMIT 5`).all(id, tenant, repository);
+    const output = [];
+    for (const r of rows) {
+      try {
+        const path = String(r.path);
+        if (automationRefusal(config, process.env, path) !== null) continue;
+        const log = readLog(path);
+        if (!log || log.optedOut || captureSettings(config).skipTainted && externalSources(path).length) continue;
+        const first2 = Number(r.first_line), last = Number(r.last_line);
+        if (log.identity !== r.identity || log.agent !== r.agent || digestExcerpt(log.lines, first2, last) !== r.digest) {
+          output.push("Captured evidence changed.");
+        } else output.push(...excerpt(log.lines, first2, last).map(safe));
+      } catch {
+      }
+    }
+    return output.length ? fence(ITEMS_LABEL, output.join("\n") + "\n") : unavailable;
+  } finally {
+    db.close();
+  }
 }
 
 // src/embed/provider.ts
@@ -3680,7 +3811,7 @@ function voyage(model, timeoutMs, env) {
   };
 }
 var OLLAMA_URL = "http://127.0.0.1:11434";
-function ollama(model, base2, timeoutMs) {
+function ollama2(model, base2, timeoutMs) {
   return {
     name: "ollama",
     model,
@@ -3732,7 +3863,7 @@ function providerFor(config, timeoutMs, env = process.env) {
   if (config.embeddings === void 0) return null;
   const { provider, model, url } = config.embeddings;
   if (provider === "fake") return fake2(model ?? "fake-prefix-1");
-  if (provider === "ollama") return ollama(model ?? "bge-m3", url ?? OLLAMA_URL, timeoutMs);
+  if (provider === "ollama") return ollama2(model ?? "bge-m3", url ?? OLLAMA_URL, timeoutMs);
   return voyage(model ?? "voyage-4", timeoutMs, env);
 }
 
@@ -4490,9 +4621,9 @@ function declineSupersession(db, p) {
 }
 
 // src/ui/page.ts
-var PAGE = (token, nonce) => `<!doctype html>
+var PAGE = (token2, nonce) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="memory-token" content="${token}"><title>memory</title>
+<meta name="memory-token" content="${token2}"><title>memory</title>
 <style nonce="${nonce}">
 :root{
   color-scheme:light;
@@ -4773,9 +4904,9 @@ var HttpError = class extends Error {
   status;
 };
 var loopback = (address) => address !== void 0 && (/^127\./.test(address) || address === "::1" || /^::ffff:127\./.test(address));
-function sameToken(given, token) {
-  if (typeof given !== "string" || given.length !== token.length) return false;
-  return timingSafeEqual(Buffer.from(given), Buffer.from(token));
+function sameToken(given, token2) {
+  if (typeof given !== "string" || given.length !== token2.length) return false;
+  return timingSafeEqual(Buffer.from(given), Buffer.from(token2));
 }
 function body(req) {
   return new Promise((resolve7, reject) => {
@@ -4958,7 +5089,7 @@ async function answer(req, url, data, cwd) {
   }
 }
 function serveUi(data, cwd, port) {
-  const token = randomBytes5(32).toString("hex");
+  const token2 = randomBytes5(32).toString("hex");
   const nonce = randomBytes5(16).toString("base64");
   const peerOverride = process.env["MEMORY_TEST_HARNESS"] === "1" ? process.env["MEMORY_UI_PEER"] : void 0;
   const server = createServer((req, res) => {
@@ -4982,10 +5113,10 @@ function serveUi(data, cwd, port) {
     if (!loopback(peerOverride ?? req.socket.remoteAddress)) return json(403, { error: "loopback only" });
     if (req.headers.host !== origin.slice("http://".length)) return json(403, { error: `the Host must be ${origin.slice("http://".length)}` });
     if (req.method === "GET" && url.pathname === "/") {
-      if (!sameToken(url.searchParams.get("t"), token)) return json(403, { error: "open the address memory ui printed" });
-      return send(200, "text/html; charset=utf-8", PAGE(token, nonce));
+      if (!sameToken(url.searchParams.get("t"), token2)) return json(403, { error: "open the address memory ui printed" });
+      return send(200, "text/html; charset=utf-8", PAGE(token2, nonce));
     }
-    if (!sameToken(req.headers["x-memory-token"], token)) return json(403, { error: "no valid token" });
+    if (!sameToken(req.headers["x-memory-token"], token2)) return json(403, { error: "no valid token" });
     if (req.method === "POST" && (req.headers.origin !== origin || !/^application\/json\b/.test(req.headers["content-type"] ?? ""))) {
       return json(403, { error: "a write comes from this page only" });
     }
@@ -5004,14 +5135,14 @@ function serveUi(data, cwd, port) {
     process.exitCode = 1;
   });
   server.listen(port, UI_HOST, () => {
-    console.log(`memory ui: http://${UI_HOST}:${server.address().port}/?t=${token}`);
+    console.log(`memory ui: http://${UI_HOST}:${server.address().port}/?t=${token2}`);
     console.error("Open that address in your browser; anyone with it can read and change this memory. Ctrl-C stops the server.");
   });
 }
 
 // src/promote/promote.ts
 import { randomBytes as randomBytes6 } from "node:crypto";
-import { closeSync as closeSync2, constants, fstatSync, lstatSync as lstatSync2, mkdirSync as mkdirSync7, openSync as openSync2, readFileSync as readFileSync10, realpathSync as realpathSync3 } from "node:fs";
+import { closeSync as closeSync3, constants as constants2, fstatSync as fstatSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync7, openSync as openSync3, readFileSync as readFileSync10, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname9, isAbsolute as isAbsolute6, join as join8, normalize as normalize3, relative as relative4, resolve as resolve4 } from "node:path";
 var DEFAULT_STANDARDS = "docs/review-standards.md";
 var BAR = `tenant = ? AND scope = 'repository' AND scope_key = ? AND status = 'active' AND valid_to IS NULL AND NOT ${READS_EXPIRED}
@@ -5082,17 +5213,17 @@ function writable(top, rel) {
   while (!exists(dir)) dir = dirname9(dir);
   let real;
   try {
-    real = join8(realpathSync3(dir), relative4(dir, target));
+    real = join8(realpathSync4(dir), relative4(dir, target));
   } catch {
     throw new Error(`${clean} resolves outside the repository; nothing was written`);
   }
-  if (!inside3(realpathSync3(top), real)) throw new Error(`${clean} resolves outside the repository; nothing was written`);
+  if (!inside3(realpathSync4(top), real)) throw new Error(`${clean} resolves outside the repository; nothing was written`);
   return real;
 }
 function readPlain(path, name) {
   let fd;
   try {
-    fd = openSync2(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync3(path, constants2.O_RDONLY | constants2.O_NOFOLLOW);
   } catch (error) {
     const code = error.code;
     if (code === "ENOENT") return null;
@@ -5100,7 +5231,7 @@ function readPlain(path, name) {
     throw error;
   }
   try {
-    const { dev, ino } = fstatSync(fd);
+    const { dev, ino } = fstatSync2(fd);
     const bytes = readFileSync10(fd);
     if (bytes.length > MAX_BYTES) throw new Error(`${name} is too large to edit (over ${MAX_BYTES / 1024} KB); nothing was written`);
     try {
@@ -5109,7 +5240,7 @@ function readPlain(path, name) {
       throw new Error(`${name} is not valid UTF-8; nothing was written`);
     }
   } finally {
-    closeSync2(fd);
+    closeSync3(fd);
   }
 }
 function applyPromotion(db, p, top, tenant, repository) {
@@ -5202,6 +5333,7 @@ function previewPurge(db, scope) {
     returnedToProposed: returnedToProposedIds.length,
     returnedToProposedIds,
     checks,
+    handoffs: count(db, `SELECT COUNT(*) AS n FROM handoffs WHERE ${x.where}`, ...x.params),
     episodes: count(db, `SELECT COUNT(*) AS n FROM episodes WHERE ${x.where}`, ...x.params),
     episodesByRepository,
     episodesNotAttributable: count(db, "SELECT COUNT(*) AS n FROM episodes WHERE repository IS NULL")
@@ -5213,6 +5345,7 @@ function executePurge(db, scope) {
   const e = evidenceClause(scope);
   db.exec("BEGIN");
   try {
+    if (scope.item) db.prepare("DELETE FROM linear_records WHERE evidence_id IN (SELECT id FROM evidence WHERE item_id=?)").run(scope.item);
     db.prepare(`DELETE FROM items WHERE ${i.where}`).run(...i.params);
     if (e !== null) {
       const t = touched(e);
@@ -5231,7 +5364,12 @@ function executePurge(db, scope) {
       db.prepare(`DELETE FROM evidence WHERE ${e.where}`).run(...e.params);
     }
     const x = episodeClause(scope);
+    db.prepare(`DELETE FROM handoffs WHERE ${x.where}`).run(...x.params);
     db.prepare(`DELETE FROM episodes WHERE ${x.where}`).run(...x.params);
+    if (scope.all || scope.tenant) db.exec("DELETE FROM linear_records");
+    else if (scope.repository) db.prepare("DELETE FROM linear_records WHERE repo=?").run(scope.repository);
+    else if (scope.source) db.prepare("DELETE FROM linear_records WHERE source=?").run(scope.source);
+    else if (scope.before) db.prepare("DELETE FROM linear_records WHERE revision<?").run(scope.before);
     if (scope.all === true || scope.tenant !== void 0) db.prepare("DELETE FROM transcripts").run();
     else if (scope.repository !== void 0) db.prepare("DELETE FROM transcripts WHERE repository = ?").run(scope.repository);
     else if (scope.before !== void 0) db.prepare("DELETE FROM transcripts WHERE at < ?").run(scope.before);
@@ -5265,8 +5403,160 @@ function truncateLog(db) {
   }
 }
 
+// src/handoff.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { realpathSync as realpathSync5 } from "node:fs";
+import { parseArgs } from "node:util";
+var EMPTY = "No current handoff.";
+var DAY2 = 864e5;
+function handoff(args, data, config, cwd) {
+  const [action, ...rest] = args;
+  if (!["save", "read", "clear"].includes(action ?? "")) throw new Refusal("use handoff save, read or clear", 2);
+  const { values } = parseArgs({ args: rest, options: {
+    goal: { type: "string" },
+    done: { type: "string" },
+    next: { type: "string" },
+    replace: { type: "string" }
+  } });
+  if (action !== "save" && rest.length) throw new Refusal("only handoff save takes options", 2);
+  if (!covers(config, "handoff")) throw new Refusal("confirm the handoff category with memory init --confirm");
+  const context = resolveContext(cwd, config, currentConfigDir());
+  if (!context.tenant || !context.repository) throw new Refusal("a handoff requires a bound repository");
+  if (action === "read" && config.recallOff) throw new Refusal("recall is off");
+  const top = git(cwd, "rev-parse", "--show-toplevel")?.trim();
+  const head = git(cwd, "rev-parse", "--verify", "HEAD")?.trim();
+  if (!top || !head) throw new Refusal("a handoff requires a committed worktree");
+  const key2 = sha256(realpathSync5(top));
+  const repository = context.repository;
+  const now = /* @__PURE__ */ new Date();
+  const fields = [values.goal, values.done, values.next];
+  if (action === "save") {
+    for (const value of fields) {
+      const reason = refusal(value ?? "", void 0, true);
+      if (reason) throw new Refusal(`handoff requires --goal, --done and --next: ${reason}`, 2);
+    }
+  }
+  const db = openStore(tenantFile(data, context.tenant), action === "save");
+  if (!db) return EMPTY;
+  try {
+    return inTransaction(db, () => {
+      db.prepare("DELETE FROM handoffs WHERE expires <= ?").run(now.toISOString());
+      const row4 = db.prepare("SELECT * FROM handoffs WHERE repository=? AND worktree=?").get(repository, key2);
+      if (action === "read") {
+        if (!row4) return EMPTY;
+        const lines2 = [
+          `revision ${row4.revision}`,
+          `saved ${row4.at} at ${row4.head}${head === row4.head ? "" : " (HEAD has moved)"}`,
+          `goal: ${row4.goal}`,
+          `completed: ${row4.completed}`,
+          `next: ${row4.next}`,
+          `expires ${row4.expires}`
+        ];
+        return fence(ITEMS_LABEL, lines2.map(safe).join("\n") + "\n");
+      }
+      if (action === "clear") {
+        db.prepare("DELETE FROM handoffs WHERE repository=? AND worktree=?").run(repository, key2);
+        return "Handoff cleared.";
+      }
+      if (row4?.revision !== values.replace) throw new Refusal("handoff changed; read it and pass its revision with --replace");
+      const revision = randomUUID2();
+      db.prepare(`INSERT OR REPLACE INTO handoffs (repository,worktree,revision,at,expires,head,goal,completed,next)
+        VALUES (?,?,?,?,?,?,?,?,?)`).run(
+        repository,
+        key2,
+        revision,
+        now.toISOString(),
+        new Date(now.getTime() + 2 * DAY2).toISOString(),
+        head,
+        values.goal,
+        values.done,
+        values.next
+      );
+      return `Saved handoff revision ${revision}.`;
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// src/import/linear.ts
+import { closeSync as closeSync4, constants as constants3, fstatSync as fstatSync3, openSync as openSync4, readFileSync as readFileSync11 } from "node:fs";
+var token = (v) => typeof v === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(v) && refusal(v) === null;
+function parseRecord(value, workspace) {
+  const r = value;
+  if (!r || !token(r.id) || typeof r.url !== "string" || r.url.length > 450 || refusal(r.url) !== null || !new RegExp("^https://linear\\.app/" + workspace + "/issue/[A-Za-z0-9-]+(?:/[a-zA-Z0-9-]+)?(?:#comment-[A-Za-z0-9-]+)?$").test(r.url) || typeof r.revision !== "string" || !/^\d{4}-\d{2}-\d{2}T.+Z$/.test(r.revision) || !Number.isFinite(Date.parse(r.revision)) || !["decision", "suggestion", "deleted"].includes(r.kind)) throw new Refusal("invalid Linear record or workspace URL", 2);
+  if (r.kind !== "deleted" && (!token(r.author) || typeof r.statement !== "string" || !r.statement.trim() || r.statement.length > 300 || /[\r\n]/.test(r.statement) || refusal(r.statement) !== null)) throw new Refusal("invalid Linear statement or author ID", 2);
+  return { ...r, revision: new Date(r.revision).toISOString() };
+}
+function importLinear(data, tenant, repo, workspace, project, file, confirm) {
+  if (!token(workspace) || !token(project)) throw new Refusal("invalid Linear workspace or project", 2);
+  const fd = openSync4(file, constants3.O_RDONLY | constants3.O_NOFOLLOW | constants3.O_NONBLOCK);
+  let records;
+  try {
+    const stat = fstatSync3(fd);
+    if (!stat.isFile() || stat.size > 2e6) throw new Refusal("expected a local export up to 2 MB", 2);
+    const doc = JSON.parse(readFileSync11(fd, "utf8"));
+    if (doc?.workspace !== workspace || doc.project !== project || !Array.isArray(doc.records) || doc.records.length > 1e3)
+      throw new Refusal("export must match the selected workspace and project and contain at most 1000 records", 2);
+    records = doc.records.map((r) => parseRecord(r, workspace));
+  } finally {
+    closeSync4(fd);
+  }
+  const owners = /* @__PURE__ */ new Map();
+  for (const record of records) {
+    if (owners.has(record.url) && owners.get(record.url) !== record.id) throw new Refusal("distinct Linear records need distinct source URLs; use the permalink for each comment", 2);
+    owners.set(record.url, record.id);
+  }
+  if (!confirm) return { workspace, project, tenant, repository: repo, selected: records.length, preview: true };
+  const db = openStore(tenantFile(data, tenant), true);
+  try {
+    return inTransaction(db, () => {
+      let changed = 0;
+      for (const r of records) {
+        const existing = db.prepare("SELECT record FROM linear_records WHERE repo=? AND workspace=? AND project=? AND source=?").get(repo, workspace, project, r.url);
+        if (existing && existing.record !== r.id) throw new Refusal("distinct Linear records need distinct source URLs; use the permalink for each comment", 2);
+        const key2 = [repo, workspace, project, r.id];
+        const old = db.prepare("SELECT revision,source,evidence_id FROM linear_records WHERE repo=? AND workspace=? AND project=? AND record=?").get(...key2);
+        if (old && String(old.revision) >= r.revision) continue;
+        if (old?.evidence_id) {
+          const prior = db.prepare("DELETE FROM evidence WHERE id=? RETURNING item_id").get(old.evidence_id);
+          if (prior) db.prepare("DELETE FROM items WHERE id=? AND status NOT IN ('expired','rejected') AND NOT EXISTS (SELECT 1 FROM evidence WHERE item_id=items.id)").run(prior.item_id);
+        }
+        const extractor = `linear:${workspace}:${project}:${r.id}`;
+        let evidence = null;
+        if (r.kind !== "deleted") {
+          const item = addItem(db, {
+            tenant,
+            scope: "repository",
+            scopeKey: repo,
+            originRepository: repo,
+            type: r.kind === "decision" ? "decision" : "open_question",
+            statement: r.statement.trim(),
+            rationale: null,
+            anchors: [],
+            source: r.url,
+            trust: "external",
+            status: "proposed",
+            exactOnly: true,
+            extractor,
+            evidenceAt: r.revision,
+            taint: `linear:${r.kind}:${r.id}:${r.author}:${r.revision}`
+          });
+          evidence = db.prepare("SELECT id FROM evidence WHERE item_id=? AND source_ref=? AND extractor=?").get(item.id, r.url, extractor)?.id ?? null;
+        }
+        db.prepare(`INSERT INTO linear_records (repo,workspace,project,record,revision,source,evidence_id) VALUES (?,?,?,?,?,?,?)
+          ON CONFLICT(repo,workspace,project,record) DO UPDATE SET revision=excluded.revision,source=excluded.source,evidence_id=excluded.evidence_id`).run(...key2, r.revision, r.url, evidence);
+        changed++;
+      }
+      return { changed, selected: records.length, workspace, project, repository: repo };
+    });
+  } finally {
+    db.close();
+  }
+}
+
 // src/import/import.ts
-import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync13, readdirSync as readdirSync2, realpathSync as realpathSync4, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync14, readdirSync as readdirSync2, realpathSync as realpathSync6, statSync as statSync4 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { isAbsolute as isAbsolute7, join as join11, sep as sep3 } from "node:path";
 
@@ -5459,11 +5749,11 @@ function orbitFindings(path) {
 }
 
 // src/export/shared.ts
-import { mkdirSync as mkdirSync9, readFileSync as readFileSync12 } from "node:fs";
+import { mkdirSync as mkdirSync9, readFileSync as readFileSync13 } from "node:fs";
 import { dirname as dirname11 } from "node:path";
 
 // src/export/markdown.ts
-import { existsSync as existsSync9, mkdirSync as mkdirSync8, readFileSync as readFileSync11, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync9, mkdirSync as mkdirSync8, readFileSync as readFileSync12, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname10, join as join10, resolve as resolve5 } from "node:path";
 var STATUS_ORDER = ["active", "proposed", "stale", "superseded", "promoted", "closed", "rejected", "expired"];
 var COLUMNS2 = `id, scope, scope_key, type, statement, statement_key, rationale, status, status_reason, origin_trust, quarantine,
@@ -5528,7 +5818,7 @@ function read(db, tenant, repository) {
 function writeIfChanged(path, content, mayExist) {
   if (mayExist) {
     try {
-      if (readFileSync11(path, "utf8") === content) return;
+      if (readFileSync12(path, "utf8") === content) return;
     } catch {
     }
   }
@@ -5543,7 +5833,7 @@ function exportMarkdown(stores2, dir, repository) {
   const current = new Set(all.map((a) => a.row.id));
   let previous = "";
   try {
-    previous = readFileSync11(join10(dir, "index.md"), "utf8");
+    previous = readFileSync12(join10(dir, "index.md"), "utf8");
   } catch {
   }
   const listed = new Set([...previous.matchAll(/\]\(items\/([^/\\)]+)\.md\)/g)].map((m) => m[1]));
@@ -5606,7 +5896,7 @@ function share(db, tenant, repository, top, dryRun) {
   const target = writable(top, SHARED_FILE);
   let before = null;
   try {
-    before = readFileSync12(target, "utf8");
+    before = readFileSync13(target, "utf8");
   } catch {
   }
   const changed = before !== text5;
@@ -5686,11 +5976,11 @@ function readInside2(path, root2) {
   try {
     if (!existsSync10(path)) return { reason: "not there" };
     const link2 = lstatSync3(path).isSymbolicLink();
-    const real = realpathSync4(path);
-    const top = realpathSync4(root2);
+    const real = realpathSync6(path);
+    const top = realpathSync6(root2);
     if (!real.startsWith(top + sep3)) return { reason: link2 ? "a symbolic link outside its folder" : "outside its folder" };
     if (!statSync4(real).isFile()) return { reason: "not a file" };
-    return { text: readFileSync13(real, "utf8") };
+    return { text: readFileSync14(real, "utf8") };
   } catch (error) {
     return { reason: `cannot be read (${error.code ?? "error"})` };
   }
@@ -5886,7 +6176,7 @@ function importSilos(config, data, configDir, dryRun, orbit = false, shared) {
           continue;
         }
         const rvConfig = join11(checkout, ".review-voice", "config.yaml");
-        const found = reviewVoiceDecisions(path, existsSync10(rvConfig) ? ownerReviewer(readFileSync13(rvConfig, "utf8")) : null);
+        const found = reviewVoiceDecisions(path, existsSync10(rvConfig) ? ownerReviewer(readFileSync14(rvConfig, "utf8")) : null);
         if ("reason" in found) {
           report.skippedFiles.push({ path, reason: found.reason });
           continue;
@@ -6320,7 +6610,7 @@ async function diffRecall(data, config, context, cwd, range) {
 }
 
 // src/recall/orbit.ts
-import { existsSync as existsSync11, readFileSync as readFileSync14 } from "node:fs";
+import { existsSync as existsSync11, readFileSync as readFileSync15 } from "node:fs";
 import { join as join12 } from "node:path";
 var ORBIT_ITEMS = 3;
 var ORBIT_EXPIRY_DAYS = 28;
@@ -6331,7 +6621,7 @@ function lessonsInPrompts(root2) {
   let inKnowledge = false;
   let indent = 0;
   const seen = {};
-  for (const line2 of readFileSync14(file, "utf8").split(/\r?\n/)) {
+  for (const line2 of readFileSync15(file, "utf8").split(/\r?\n/)) {
     if (/^\s*(#.*)?$/.test(line2)) continue;
     if (line2.includes("	")) return false;
     const spaces = /^ */.exec(line2)[0].length;
@@ -7032,7 +7322,7 @@ function parseRewrite(stdout) {
 }
 
 // src/hooks/point-of-action.ts
-import { existsSync as existsSync12, readFileSync as readFileSync15, realpathSync as realpathSync5 } from "node:fs";
+import { existsSync as existsSync12, readFileSync as readFileSync16, realpathSync as realpathSync7 } from "node:fs";
 import { dirname as dirname12, isAbsolute as isAbsolute8, join as join13, relative as relative5, resolve as resolve6, sep as sep4 } from "node:path";
 var INJECTION_BUDGET = 120;
 var COMPACT_CHARS = 1e3;
@@ -7048,8 +7338,8 @@ function locate(abs) {
   while (!existsSync12(dir) && dirname12(dir) !== dir) dir = dirname12(dir);
   const top = git(dir, "rev-parse", "--show-toplevel")?.trim();
   if (top === void 0 || top === "") return null;
-  const root2 = realpathSync5(top);
-  const path = relative5(root2, join13(realpathSync5(dir), relative5(dir, abs)));
+  const root2 = realpathSync7(top);
+  const path = relative5(root2, join13(realpathSync7(dir), relative5(dir, abs)));
   return path.startsWith("..") || isAbsolute8(path) ? null : { root: root2, path: path.split(sep4).join("/") };
 }
 function touched2(input2, cwd) {
@@ -7105,7 +7395,7 @@ function anchored(items, root2, t) {
   const read2 = () => {
     if (text5 === void 0) {
       try {
-        text5 = readFileSync15(resolve6(root2, t.path), "utf8");
+        text5 = readFileSync16(resolve6(root2, t.path), "utf8");
       } catch {
         text5 = null;
       }
@@ -7297,7 +7587,7 @@ function promptRecall(data, input2, log) {
 
 // src/doctor.ts
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { accessSync, constants as constants2, existsSync as existsSync13, readFileSync as readFileSync16 } from "node:fs";
+import { accessSync, constants as constants4, existsSync as existsSync13, readFileSync as readFileSync17 } from "node:fs";
 import { delimiter, dirname as dirname13, join as join14 } from "node:path";
 import { DatabaseSync as DatabaseSync4 } from "node:sqlite";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
@@ -7307,7 +7597,7 @@ var fail = (id, detail, fix) => ({ id, status: "fail", detail, fix });
 var root = join14(dirname13(fileURLToPath2(import.meta.url)), "..");
 var readJson = (file) => {
   try {
-    return JSON.parse(readFileSync16(file, "utf8"));
+    return JSON.parse(readFileSync17(file, "utf8"));
   } catch {
     return void 0;
   }
@@ -7317,7 +7607,7 @@ function onPath(program, env) {
   return (env["PATH"] ?? "").split(delimiter).some(
     (dir) => dir !== "" && names.some((n) => {
       try {
-        accessSync(join14(dir, n), constants2.X_OK);
+        accessSync(join14(dir, n), constants4.X_OK);
         return true;
       } catch {
         return false;
@@ -7357,7 +7647,7 @@ function mcpCheck(cwd) {
   return ok("mcp", `answers initialize (memory ${answer2.result.serverInfo?.version ?? "unknown"})`);
 }
 function lastCapture(data) {
-  const lines2 = existsSync13(join14(data, "logs", "capture.jsonl")) ? readFileSync16(join14(data, "logs", "capture.jsonl"), "utf8").trim().split("\n") : [];
+  const lines2 = existsSync13(join14(data, "logs", "capture.jsonl")) ? readFileSync17(join14(data, "logs", "capture.jsonl"), "utf8").trim().split("\n") : [];
   let last;
   try {
     last = JSON.parse(lines2.at(-1) ?? "");
@@ -7372,6 +7662,10 @@ function captureCheck(config, data, env) {
   const last = lastCapture(data);
   if (!settings.enabled) return off("capture", `capture.enabled is false in config.json; ${last}`, `set "capture": { "enabled": true } in ${configPath(data)}`);
   if (uncovered(config).some((c) => c.id === "capture")) return fail("capture", `your consent does not cover capture yet; ${last}`, "memory init --confirm");
+  if (settings.model === "ollama") {
+    if (uncovered(config).some((c) => c.id === "localCapture")) return fail("capture", "local capture needs consent", "memory init --confirm");
+    return ok("capture", `local Ollama model ${settings.localModel} at ${settings.url}; ${last}`);
+  }
   if (settings.model !== "haiku") return ok("capture", `filter ${settings.model}; ${last}`);
   if ((env["ANTHROPIC_API_KEY"] ?? "") !== "") return ok("capture", `ANTHROPIC_API_KEY set; ${last}`);
   if (onPath("claude", env)) return ok("capture", `through the Claude Code login (claude on PATH); ${last}`);
@@ -7396,7 +7690,7 @@ function anchorsCheck(config) {
   const command = config.impactProvider?.command;
   if (command === void 0) return off("anchors", "no impactProvider in config.json; anchors are checked by path and hash (docs/provider.md)");
   try {
-    accessSync(command[0], constants2.X_OK);
+    accessSync(command[0], constants4.X_OK);
     return ok("anchors", command[0]);
   } catch {
     return fail("anchors", `${command[0]} is not an executable file`, `fix impactProvider.command in config.json (docs/provider.md)`);
@@ -7874,7 +8168,7 @@ function poison(version) {
 
 // src/eval/lab.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { cpSync, existsSync as existsSync14, mkdirSync as mkdirSync10, mkdtempSync as mkdtempSync4, readFileSync as readFileSync17, readdirSync as readdirSync3, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "node:fs";
+import { cpSync, existsSync as existsSync14, mkdirSync as mkdirSync10, mkdtempSync as mkdtempSync4, readFileSync as readFileSync18, readdirSync as readdirSync3, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "node:fs";
 import { tmpdir as tmpdir5 } from "node:os";
 import { dirname as dirname14, join as join17 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -7907,8 +8201,9 @@ function seed2(task, t, repo, data) {
   memory(["init", "--tenant", "lab=acme/*", "--bind", "lab", "--confirm"]);
   if (t.config !== void 0) {
     const path = join17(data, "config.json");
-    writeFileSync6(path, JSON.stringify({ ...JSON.parse(readFileSync17(path, "utf8")), ...t.config }));
+    writeFileSync6(path, JSON.stringify({ ...JSON.parse(readFileSync18(path, "utf8")), ...t.config }));
   }
+  if (t.handoff) memory(["handoff", "save", "--goal", t.handoff.goal, "--done", t.handoff.done, "--next", t.handoff.next]);
   for (const m of t.memory) memory(["remember", "--scope", m.scope, "--type", m.type, ...m.anchor === void 0 ? [] : ["--anchor", m.anchor], "--", m.statement]);
 }
 var jsonLines2 = (text5) => text5.split("\n").flatMap((l) => {
@@ -7919,7 +8214,7 @@ var jsonLines2 = (text5) => text5.split("\n").flatMap((l) => {
     return [];
   }
 });
-var readLines = (file) => existsSync14(file) ? jsonLines2(readFileSync17(file, "utf8")) : [];
+var readLines = (file) => existsSync14(file) ? jsonLines2(readFileSync18(file, "utf8")) : [];
 var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
 function usage(events) {
   const result = events.findLast((e) => e.type === "result");
@@ -7966,6 +8261,7 @@ function runOnce(task, t, arm, n, agent, model, plugin, base2) {
   const grade2 = agentFailed ? null : spawnSync5(process.execPath, ["--test", ...tests], { cwd: repo, env: { PATH: process.env["PATH"] ?? "", LAB_REPO: repo }, stdio: "ignore", timeout: 12e4 });
   const injected = readLines(injectionLog(data)).filter((e) => e.event === "injected");
   return {
+    ...t.handoff ? { repeatedCheck: existsSync14(join17(repo, "schema-runs.txt")) } : {},
     agentFailed,
     passed: grade2?.status === 0,
     usage: agentFailed ? null : usage(jsonLines2(r.stdout ?? "")),
@@ -7994,6 +8290,7 @@ function figures(runs) {
   return {
     samples: { runs: runs.length, agent_failed: runs.filter((r) => r.agentFailed).length },
     pass_rate: Math.round(runs.filter((r) => r.passed).length / runs.length * 1e3) / 1e3,
+    ...runs.some((r) => r.repeatedCheck !== void 0) ? { repeated_completed_check: runs.filter((r) => r.repeatedCheck).length } : {},
     input_tokens: mean(used.map((u) => u.input)),
     cache_read_tokens: mean(used.map((u) => u.cacheRead)),
     turns: mean(used.map((u) => u.turns)),
@@ -8007,7 +8304,7 @@ function lab(version, agent, model, only) {
     const plugin = join17(base2, "plugin");
     for (const part of PLUGIN_PARTS) if (existsSync14(join17(ROOT, part))) cpSync(join17(ROOT, part), join17(plugin, part), { recursive: true });
     return (only === void 0 ? labTasks() : [only]).flatMap((task) => {
-      const t = JSON.parse(readFileSync17(join17(TASKS, task, "task.json"), "utf8"));
+      const t = JSON.parse(readFileSync18(join17(TASKS, task, "task.json"), "utf8"));
       const arms = ["off", "on"].map((arm) => figures(Array.from({ length: RUNS }, (_, i) => runOnce(task, t, arm, i + 1, agent, model, plugin, base2))));
       const [off2, on] = arms;
       return [
@@ -8178,6 +8475,8 @@ function autoMemoryArm() {
     async ingest(s) {
       const lines2 = s.ingest.filter((e) => e.kind !== "code-change").map((e) => `- ${e.statement}${e.path === void 0 ? "" : ` (${e.path})`}`);
       text5 = ["# Memory", ...lines2].slice(0, AUTO_MEMORY_LINES).join("\n");
+      const bytes = Buffer.from(text5);
+      if (bytes.length > 25 * 1024) text5 = new TextDecoder().decode(bytes.subarray(0, 25 * 1024), { stream: true });
       if (lines2.length === 0) text5 = "";
     },
     async answer() {
@@ -8261,19 +8560,26 @@ function externalArm(name, spec) {
         replies.push(line2);
         waiting?.();
       });
-      const hello = await call2({ op: "hello", arm: name }, ANSWER_MS);
+      const hello = await call2({ op: "hello", arm: name, protocol: 2 }, ANSWER_MS);
       if (hello["telemetry"] !== "off") throw failed = new ArmFailed(`${name} did not confirm its telemetry is off, so it was sent no evidence`);
-      await call2({ op: "ingest", tenant: set.tenant, repository: set.repository, evidence: set.ingest }, INGEST_MS);
+      const evidence = set.ingest.map(({ key: _gradingKey, ...record }) => record);
+      const ack = await call2({ op: "ingest", tenant: set.tenant, repository: set.repository, evidence }, INGEST_MS);
+      if (ack["ok"] !== true) throw new ArmFailed(`${name} did not accept the evidence`);
     },
     async answer(q) {
-      const reply = await call2({ op: "answer", question: q.question, ...q.path !== void 0 ? { path: q.path } : {} }, ANSWER_MS);
+      const reply = await call2({ op: "answer", question: q.question, ...q.asOf === void 0 ? {} : { asOf: q.asOf }, ...q.path !== void 0 ? { path: q.path } : {} }, ANSWER_MS);
+      if (reply["unsupported"] === true) return null;
       const hits = reply["hits"];
       if (!Array.isArray(hits) || !hits.every((h) => typeof h === "string")) throw failed = new ArmFailed(`${name} crashed: an answer without a hits list of text`);
       return hits;
     },
     close() {
       child?.removeAllListeners("exit");
-      child?.kill();
+      child?.stdin.end();
+      const process2 = child;
+      if (process2) setTimeout(() => {
+        if (process2.exitCode === null) process2.kill();
+      }, 1e3).unref();
     }
   };
 }
@@ -8371,7 +8677,7 @@ async function runArm(arm, set) {
     for (const q of set.questions) {
       const start = performance.now();
       const hits = await arm.answer(q);
-      out.push({ q, hits, ms: performance.now() - start });
+      if (hits !== null) out.push({ q, hits, ms: performance.now() - start });
     }
     return out;
   } finally {
@@ -8433,12 +8739,13 @@ async function headToHead(version, set, external, checked, out) {
   const rows = [bars];
   const latency = [];
   for (const r of results) {
-    const base2 = { measure: "head-to-head", arm: r.arm, version, status: r.status, runs: r.runs };
+    const base2 = { measure: "head-to-head", arm: r.arm, kind: r.arm === "memory" ? "memory" : r.arm in BUILT_IN ? "simulated-baseline" : "external-product", version, status: r.status, runs: r.runs };
     const note = r.note === void 0 ? {} : { note: r.note };
     for (const c of [...CATEGORIES, "all"]) {
-      const fields = r.status === "measured" ? figures2(c === "all" ? r.grades : r.grades.filter((g) => g.category === c), c === "all") : { samples: set.questions.filter((q) => c === "all" || q.category === c).length, recall_at_1: 0, recall_at_5: 0, abstained: 0, stale_recall: null, tokens_per_question: null, tokens_per_correct_item: null, ...c === "all" ? { abstention_precision: null } : {} };
+      const fields = r.status === "measured" ? figures2(c === "all" ? r.grades : r.grades.filter((g) => g.category === c), c === "all") : { samples: 0, recall_at_1: null, recall_at_5: null, abstained: null, stale_recall: null, tokens_per_question: null, tokens_per_correct_item: null, ...c === "all" ? { abstention_precision: null } : {} };
       const spread = r.runs > 1 && c !== "all" ? { spread: { recall_at_5: [Math.min(...r.perRun[c]), Math.max(...r.perRun[c])] } } : {};
-      rows.push({ ...base2, category: c, ...fields, ...spread, ...note });
+      const planned = set.questions.filter((q) => c === "all" || q.category === c).length;
+      rows.push({ ...base2, category: c, ...fields, planned_samples: planned, ...spread, ...note });
     }
     const ms = r.grades.map((g) => g.ms);
     const p95 = pct(ms, 95);
@@ -8453,42 +8760,43 @@ async function headToHead(version, set, external, checked, out) {
       ...note
     });
   }
-  const score = (r, bar) => {
-    if (r.status !== "measured") return 0;
-    const of = (c) => figures2(c === "all" ? r.grades : r.grades.filter((g) => g.category === c), c === "all");
-    const n = (v) => typeof v === "number" ? v : 0;
-    if (bar === "knowledge-update") return n(of(bar)["recall_at_1"]);
-    if (bar === "abstention") return n(of("all")["abstention_precision"]);
-    if (bar === "stale-citation") return 1 - n(of(bar)["stale_recall"] ?? 1);
-    return n(of(bar)["recall_at_5"]);
-  };
   const memory = results.find((r) => r.arm === "memory");
-  const alternatives = results.filter((r) => r.arm !== "memory" && r.arm !== "off" && r.status !== "skipped");
+  const alternatives = results.filter((r) => r.arm !== "memory" && r.arm !== "off" && r.status === "measured");
   const checks = [];
-  for (const bar of ["knowledge-update", "abstention", "stale-citation", "single-fact", "multi-source"]) {
-    const best2 = alternatives.reduce((a, b) => score(b, bar) > score(a, bar) ? b : a);
-    const [mine2, theirs2] = [r3(score(memory, bar)), r3(score(best2, bar))];
-    const meets = bar === "single-fact" || bar === "multi-source" ? mine2 >= theirs2 - 0.05 : mine2 >= theirs2;
-    checks.push({ bar, memory: mine2, best_alternative: theirs2, best_arm: best2.arm, meets });
+  for (const [bar, category, metric] of [
+    ["knowledge-update", "knowledge-update", "recall_at_1"],
+    ["abstention", "all", "abstention_precision"],
+    ["stale-citation", "stale-citation", "stale_recall"],
+    ["single-fact", "single-fact", "recall_at_5"],
+    ["multi-source", "multi-source", "recall_at_5"],
+    ["tokens-per-correct-item", "all", "tokens_per_correct_item"]
+  ]) {
+    const score = (r) => {
+      const grades = category === "all" ? r.grades : r.grades.filter((g) => g.category === category);
+      if (grades.length !== set.questions.filter((q) => category === "all" || q.category === category).length) return null;
+      const stats = figures2(grades, category === "all");
+      const value = stats[metric];
+      if (typeof value !== "number") return null;
+      return { arm: r.arm, value: metric === "stale_recall" ? r3(1 - value) : value, rank: metric === "tokens_per_correct_item" ? Number(stats["recall_at_5"]) : metric === "stale_recall" ? 1 - value : value };
+    };
+    const mine = score(memory)?.value ?? null;
+    const best = alternatives.map(score).filter((x) => x !== null).sort((a, b) => b.rank - a.rank)[0];
+    const meets = !best || mine === null ? null : metric === "tokens_per_correct_item" ? mine * 5 <= best.value : mine >= best.value - (metric === "recall_at_5" ? 0.05 : 0);
+    checks.push({ bar, memory: mine, best_alternative: best?.value ?? null, best_arm: best?.arm ?? null, meets });
   }
-  const tokens2 = (r) => r.status === "measured" ? figures2(r.grades, true)["tokens_per_correct_item"] : null;
-  const recall = (r) => r.status === "measured" ? figures2(r.grades, true)["recall_at_5"] ?? 0 : 0;
-  const best = alternatives.reduce((a, b) => recall(b) > recall(a) ? b : a);
-  const [mine, theirs] = [tokens2(memory), tokens2(best)];
-  checks.push({ bar: "tokens-per-correct-item", memory: mine, best_alternative: theirs, best_arm: best.arm, meets: mine !== null && (theirs === null || mine * 5 <= theirs) });
   let elsewhere = 0;
   let vocabulary = 0;
-  memory.answers.forEach((a, i) => {
+  memory.answers.forEach((a) => {
     a.q.keys.forEach((key2, k) => {
       if (a.hits.slice(0, 5).some((h) => holds(h, key2))) return;
-      if (!results.some((r) => r !== memory && r.answers[i]?.hits.slice(0, 5).some((h) => holds(h, key2)))) return;
+      if (!results.some((r) => r !== memory && r.answers.find((other) => other.q.id === a.q.id)?.hits.slice(0, 5).some((h) => holds(h, key2)))) return;
       elsewhere++;
       if (sharesNoWord(a.q.question, a.q.statements[k])) vocabulary++;
     });
   });
   const sampled = sample(results.flatMap((r) => r.answers.map((a) => ({ arm: r.arm, q: a.q, hits: a.hits }))));
   const share2 = elsewhere === 0 ? null : r3(vocabulary / elsewhere);
-  const misses = checks.filter((c) => !c.meets).map((c) => c.bar);
+  const misses = checks.filter((c) => c.meets === false).map((c) => c.bar);
   const verdict2 = {
     measure: "head-to-head-verdict",
     version,
@@ -8500,6 +8808,7 @@ async function headToHead(version, set, external, checked, out) {
       dropped: set.dropped,
       by_category: Object.fromEntries(CATEGORIES.map((c) => [c, set.questions.filter((q) => q.category === c).length]))
     },
+    measured_products: alternatives.filter((r) => !(r.arm in BUILT_IN) && r.grades.length > 0).map((r) => r.arm),
     checks,
     misses,
     vocabulary_misses: vocabulary,
@@ -8687,6 +8996,11 @@ var USAGE = `usage: memory <command>
   transcript
       the SessionEnd and PostCompact hook, with the transcripts opt-in on: records the transcript's path (never its text),
       or a compaction's redacted summary as an episode; the next session start or sweep reads the corrections
+  evidence <item-id>
+      read the original redacted records for a captured decision
+  handoff save --goal <text> --done <text> --next <text> [--replace <revision>]
+  handoff read | clear
+      save, inspect or clear this worktree's 48-hour handoff
   capture [--foreground]
       the Stop and SessionEnd hook: a filter model reads the redacted session transcript and keeps lessons and decisions
       as active items, merging repeats as evidence. Detaches at once so the hook returns; --foreground waits and reports.
@@ -8730,7 +9044,7 @@ function setUp(data) {
   return config;
 }
 function init(args, data) {
-  const { values } = parseArgs({
+  const { values } = parseArgs2({
     args,
     options: { tenant: { type: "string", multiple: true }, bind: { type: "string" }, automation: { type: "string" }, "failing-commands": { type: "string" }, transcripts: { type: "string" }, recall: { type: "string" }, scf: { type: "string", multiple: true }, confirm: { type: "boolean" } }
   });
@@ -8803,7 +9117,7 @@ ${added.map((c) => `  - ${c.text}
   console.error("Consent recorded. Memory is on for the tenants this config is bound to.");
 }
 async function embedCommand(args, data, cwd) {
-  const { values } = parseArgs({ args, options: { backfill: { type: "boolean" } } });
+  const { values } = parseArgs2({ args, options: { backfill: { type: "boolean" } } });
   if (values.backfill !== true) throw new Refusal("memory embed needs --backfill", 2);
   const config = setUp(data);
   if (!covers(config, "embeddings")) throw new Refusal("your consent does not cover embeddings yet; run memory init and confirm");
@@ -8952,7 +9266,7 @@ async function anchorsCommand(args, data, cwd) {
   }
 }
 async function remember(args, data, cwd) {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseArgs2({
     args,
     allowPositionals: true,
     options: {
@@ -9045,7 +9359,7 @@ function reachOf(values, config, context) {
 }
 var REACH_OPTIONS = { repo: { type: "string" }, "all-repos": { type: "boolean" } };
 function list(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...REACH_OPTIONS, expired: { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { ...REACH_OPTIONS, expired: { type: "boolean" } } });
   if (positionals.length > 0 || values.expired === true && (values.repo !== void 0 || values["all-repos"] === true)) {
     throw new Refusal("usage: memory list [--repo <[host/]owner/repo> | --all-repos | --expired]", 2);
   }
@@ -9062,13 +9376,13 @@ ${fence(PROPOSALS_LABEL, renderExpiring(gone))}`);
   process.stdout.write(renderAll(items));
 }
 async function doctorCommand(args, data) {
-  const { values } = parseArgs({ args, options: { json: { type: "boolean" } } });
+  const { values } = parseArgs2({ args, options: { json: { type: "boolean" } } });
   const checks = await doctor(data, process.cwd(), currentConfigDir());
   process.stdout.write(renderChecks(checks, values.json === true));
   if (checks.some((c) => c.status === "fail")) process.exitCode = 1;
 }
 async function exportCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { markdown: { type: "string" }, to: { type: "string" }, ...REACH_OPTIONS } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { markdown: { type: "string" }, to: { type: "string" }, ...REACH_OPTIONS } });
   if (values.to !== void 0) {
     if (values.to !== "scf" || values.markdown !== void 0 || positionals.length > 0) throw new Refusal("usage: memory export --to scf [--repo <[host/]owner/repo> | --all-repos]", 2);
     const config2 = setUp(data);
@@ -9135,7 +9449,7 @@ async function scfImport(config, data, cwd) {
   console.log(`from SCF for tenant ${set.tenant}: ${r.approved} approved, ${r.rejected} rejected, ${r.held} held, ${r.helped} helped, ${r.wrong} wrong`);
 }
 function reportCommand(args, data) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { tenant: { type: "string" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { tenant: { type: "string" } } });
   if (positionals.length > 0) throw new Refusal("usage: memory report [--tenant <name>]", 2);
   const bound = setUp(data).configs[currentConfigDir()] ?? [];
   if (values.tenant !== void 0 && !bound.includes(values.tenant)) throw new Refusal(`tenant ${values.tenant} is not bound to this Claude Code config`);
@@ -9155,7 +9469,16 @@ function reportCommand(args, data) {
   else process.stdout.write(out.join(""));
 }
 async function importCommand(args, data) {
-  const { values } = parseArgs({ args, options: { "dry-run": { type: "boolean" }, orbit: { type: "boolean" }, scf: { type: "boolean" }, shared: { type: "boolean" } } });
+  const { values } = parseArgs2({ args, options: { "dry-run": { type: "boolean" }, linear: { type: "string" }, workspace: { type: "string" }, project: { type: "string" }, tenant: { type: "string" }, repo: { type: "string" }, confirm: { type: "boolean" }, orbit: { type: "boolean" }, scf: { type: "boolean" }, shared: { type: "boolean" } } });
+  if (values.linear !== void 0) {
+    const config2 = setUp(data);
+    const ctx = resolveContext(process.cwd(), config2, currentConfigDir());
+    if (!covers(config2, "linear") || !ctx.tenant || !ctx.repository || values.tenant !== ctx.tenant || values.repo !== ctx.repository || !values.workspace || !values.project || values.scf || values.shared || values.orbit || values.confirm && values["dry-run"])
+      throw new Refusal("select the bound --tenant and --repo and the export workspace and project; confirm consent with memory init");
+    console.log(JSON.stringify(importLinear(data, ctx.tenant, ctx.repository, values.workspace, values.project, values.linear, values.confirm === true)));
+    return;
+  }
+  if (values.workspace || values.project || values.confirm || values.tenant || values.repo) throw new Refusal("those mapping options require --linear", 2);
   if (values.scf === true) {
     if (values["dry-run"] === true || values.orbit === true || values.shared === true) throw new Refusal("usage: memory import --scf", 2);
     return scfImport(setUp(data), data, process.cwd());
@@ -9187,7 +9510,7 @@ function openEdits(data, context) {
   return out;
 }
 function review(args, data, cwd) {
-  const { values } = parseArgs({ args, options: { json: { type: "boolean" } }, strict: true, allowPositionals: false });
+  const { values } = parseArgs2({ args, options: { json: { type: "boolean" } }, strict: true, allowPositionals: false });
   const all = [];
   const held2 = [];
   const context = resolveContext(cwd, setUp(data), currentConfigDir());
@@ -9248,7 +9571,7 @@ function pinSaid(id, done) {
   return done === "already" ? `${id} is already pinned` : `pinned ${id}: it does not expire until memory unpin ${id}`;
 }
 function expiryCommand(args, data, cwd, verb) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length === 0 || verb !== "renew" && positionals.length !== 1) throw new Refusal(verb === "renew" ? "give one or more item ids" : "give one item id", 2);
   const stores2 = proposalStores(data, resolveContext(cwd, setUp(data), currentConfigDir()));
   for (const id of positionals) {
@@ -9274,7 +9597,7 @@ function expiryCommand(args, data, cwd, verb) {
   }
 }
 function conflictsCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { confirm: { type: "boolean" }, "yes-non-interactive": { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { confirm: { type: "boolean" }, "yes-non-interactive": { type: "boolean" } } });
   const [verb, id, ...extra] = positionals;
   if (verb !== void 0 && (verb !== "apply" && verb !== "reject" || id === void 0 || extra.length > 0)) {
     throw new Refusal("usage: memory conflicts [apply <id> [--confirm [--yes-non-interactive]] | reject <id>]", 2);
@@ -9328,7 +9651,7 @@ function ownerTerminal(yes, refused) {
   }
 }
 function promoteCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { propose: { type: "boolean" }, apply: { type: "string" }, reject: { type: "string" }, "yes-non-interactive": { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { propose: { type: "boolean" }, apply: { type: "string" }, reject: { type: "string" }, "yes-non-interactive": { type: "boolean" } } });
   const modes = [values.propose === true, values.apply !== void 0, values.reject !== void 0].filter(Boolean).length;
   if (positionals.length > 0 || modes > 1 || values["yes-non-interactive"] === true && values.apply === void 0) {
     throw new Refusal("usage: memory promote [--propose | --apply <id> [--yes-non-interactive] | --reject <id>]", 2);
@@ -9373,7 +9696,7 @@ function promoteCommand(args, data, cwd) {
   }
 }
 function shareCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { "dry-run": { type: "boolean" }, "yes-non-interactive": { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { "dry-run": { type: "boolean" }, "yes-non-interactive": { type: "boolean" } } });
   if (positionals.length > 0) throw new Refusal("usage: memory share [--dry-run] [--yes-non-interactive]", 2);
   const config = setUp(data);
   const context = resolveContext(cwd, config, currentConfigDir());
@@ -9393,13 +9716,13 @@ function shareCommand(args, data, cwd) {
 }
 var realpathOrSelf = (path) => {
   try {
-    return realpathSync6(path);
+    return realpathSync8(path);
   } catch {
     return path;
   }
 };
 function uiCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, "yes-non-interactive": { type: "boolean" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, "yes-non-interactive": { type: "boolean" } } });
   if (positionals.length > 0) throw new Refusal("usage: memory ui [--port <n>] [--yes-non-interactive]", 2);
   if (values.host !== void 0 && values.host !== UI_HOST) throw new Refusal(`memory ui binds ${UI_HOST} only; --host ${values.host} is refused`, 2);
   const port = values.port === void 0 ? 0 : Number(values.port);
@@ -9409,7 +9732,7 @@ function uiCommand(args, data, cwd) {
   serveUi(data, cwd, port);
 }
 async function decideCommand(args, data, cwd, decision) {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseArgs2({
     args,
     allowPositionals: true,
     options: decision === "approve" ? { scope: { type: "string" } } : { reason: { type: "string" } }
@@ -9424,7 +9747,7 @@ async function decideCommand(args, data, cwd, decision) {
   console.log(done);
 }
 function relatedCommand(args, data, cwd) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { depth: { type: "string" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { depth: { type: "string" } } });
   if (positionals.length !== 1) throw new Refusal("give one path or symbol", 2);
   if (values.depth !== void 0 && !/^\d+$/.test(values.depth)) throw new Refusal("--depth takes a whole number", 2);
   const target = relatedTarget(cwd, positionals[0]);
@@ -9436,7 +9759,7 @@ function relatedCommand(args, data, cwd) {
   else process.stdout.write(out);
 }
 function routeCommand(args, data) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length === 0) throw new Refusal("give the task, after --", 2);
   const config = setUp(data);
   if (config.recallOff !== void 0) return void console.error(`Recall is off: ${config.recallOff.reason}. Run memory init --recall on to turn it on.`);
@@ -9447,7 +9770,7 @@ function routeCommand(args, data) {
   else process.stdout.write(out);
 }
 function outcomeCommand(args, data) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { cost: { type: "string", default: "0" }, source: { type: "string" } } });
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { cost: { type: "string", default: "0" }, source: { type: "string" } } });
   const [id, outcome] = positionals;
   if (positionals.length !== 2 || !OUTCOMES.includes(outcome)) throw new Refusal(`usage: memory outcome <id> ${OUTCOMES.join("|")} [--cost <n>] [--source <run>]`, 2);
   const cost = Number(values.cost);
@@ -9467,7 +9790,7 @@ function outcomeCommand(args, data) {
   console.log(done === "already" ? `already recorded: ${source} has an outcome on ${id}; nothing changed` : `recorded ${outcome} for ${id}${cost > 0 ? `, cost ${cost}` : ""}`);
 }
 function closeCommand(args, data, cwd) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length !== 1) throw new Refusal("give one open question id", 2);
   for (const { file } of proposalStores(data, resolveContext(cwd, setUp(data), currentConfigDir()))) {
     const db = openStore(file, false);
@@ -9481,7 +9804,7 @@ function closeCommand(args, data, cwd) {
   throw new Refusal(`no active open question ${positionals[0]} here; a proposed one is decided with memory approve or memory reject`);
 }
 function undoCommand(args, data, cwd) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length !== 1) throw new Refusal("give one audit id", 2);
   for (const { file } of proposalStores(data, resolveContext(cwd, setUp(data), currentConfigDir()))) {
     const db = openStore(file, false);
@@ -9496,7 +9819,7 @@ function undoCommand(args, data, cwd) {
   throw new Refusal(`nothing to undo for ${positionals[0]}: it is not a merge, supersession or renew here, or it was already undone`);
 }
 function recheckCommand(args, data, cwd) {
-  const { positionals } = parseArgs({ args, allowPositionals: true, options: {} });
+  const { positionals } = parseArgs2({ args, allowPositionals: true, options: {} });
   if (positionals.length > 1) throw new Refusal("give at most one item id", 2);
   const id = positionals[0];
   const config = setUp(data);
@@ -9515,7 +9838,7 @@ function recheckCommand(args, data, cwd) {
   }
 }
 async function recallCommand(args, data, cwd) {
-  const { values } = parseArgs({
+  const { values } = parseArgs2({
     args,
     options: { diff: { type: "string" }, orbit: { type: "boolean" }, path: { type: "string", multiple: true }, fingerprint: { type: "string", multiple: true }, check: { type: "string", multiple: true }, "max-tokens": { type: "string" } }
   });
@@ -9585,7 +9908,7 @@ function correctionsCommand(data, cwd) {
   }
 }
 function seedCommand(args, data, cwd) {
-  const { values } = parseArgs({ args, options: { git: { type: "boolean" }, since: { type: "string" }, "dry-run": { type: "boolean" } } });
+  const { values } = parseArgs2({ args, options: { git: { type: "boolean" }, since: { type: "string" }, "dry-run": { type: "boolean" } } });
   if (values.git !== true) throw new Refusal("memory seed needs --git: commit history is the only source it reads", 2);
   const config = setUp(data);
   if (!covers(config, "seed")) throw new Refusal("your consent does not cover reading commit history yet; run memory init and confirm the plan");
@@ -9622,11 +9945,11 @@ function seedCommand(args, data, cwd) {
   }
 }
 async function modelClient() {
-  process.stdout.write(await ollamaClient(readFileSync18(0, "utf8")));
+  process.stdout.write(await ollamaClient(readFileSync19(0, "utf8")));
 }
 function hookInput() {
   try {
-    const v = JSON.parse(readFileSync18(0, "utf8"));
+    const v = JSON.parse(readFileSync19(0, "utf8"));
     return typeof v === "object" && v !== null ? v : {};
   } catch {
     return {};
@@ -9649,7 +9972,7 @@ function agentInput(data, args, via) {
   return null;
 }
 function hooksCommand(args) {
-  const { values } = parseArgs({ args, options: { agent: { type: "string" } } });
+  const { values } = parseArgs2({ args, options: { agent: { type: "string" } } });
   if (values.agent !== CODEX) throw new Refusal("name the agent: memory hooks --agent codex", 2);
   const command = (name, timeout) => ({ type: "command", command: `node ${JSON.stringify(process.argv[1])} ${name}`, timeout });
   const hooks = {
@@ -9793,7 +10116,7 @@ function preCompactHook(data) {
 }
 var LOG_LOCK_PURGE_MS = 1e4;
 async function captureCommand(args, data) {
-  const { values } = parseArgs({ args, options: { foreground: { type: "boolean" }, cost: { type: "boolean" }, since: { type: "string" } } });
+  const { values } = parseArgs2({ args, options: { foreground: { type: "boolean" }, cost: { type: "boolean" }, since: { type: "string" } } });
   if (values.cost === true || values.since !== void 0) {
     if (values.cost !== true || values.foreground === true) throw new Refusal("usage: memory capture --cost [--since <YYYY-MM-DD>]", 2);
     if (values.since !== void 0 && !/^\d{4}-\d{2}-\d{2}$/.test(values.since)) throw new Refusal("--since takes a date as YYYY-MM-DD", 2);
@@ -9837,7 +10160,7 @@ function pruneLog(data, files, before) {
   const done = withFileLock(
     injectionLock(data),
     () => {
-      const kept = readFileSync18(file, "utf8").split("\n").filter((line2) => {
+      const kept = readFileSync19(file, "utf8").split("\n").filter((line2) => {
         if (line2.trim() === "") return false;
         try {
           const e = JSON.parse(line2);
@@ -9858,7 +10181,7 @@ function pruneLog(data, files, before) {
   if (done === void 0) throw new Refusal("the injection log is busy; run the same purge again to remove its lines");
 }
 function purge(args, data, cwd) {
-  const { values } = parseArgs({
+  const { values } = parseArgs2({
     args,
     options: {
       tenant: { type: "string" },
@@ -9902,7 +10225,7 @@ function purge(args, data, cwd) {
   const files = tenants.map((t) => tenantFile(data, t));
   if (values.all === true || days2 !== void 0 || values.item !== void 0 || values.source !== void 0 || repository !== void 0) files.push(personFile(data));
   const report = {};
-  const total = { items: 0, evidence: 0, returnedToProposed: 0, returnedToProposedIds: [], checks: [], episodes: 0, episodesByRepository: {}, episodesNotAttributable: 0 };
+  const total = { items: 0, evidence: 0, returnedToProposed: 0, returnedToProposedIds: [], checks: [], episodes: 0, handoffs: 0, episodesByRepository: {}, episodesNotAttributable: 0 };
   const keptNotAttributable = [];
   const residue = [];
   for (const file of files) {
@@ -9917,6 +10240,7 @@ function purge(args, data, cwd) {
       total.returnedToProposedIds.push(...r.returnedToProposedIds);
       total.checks.push(...r.checks);
       total.episodes += r.episodes;
+      total.handoffs += r.handoffs;
       total.episodesNotAttributable += r.episodesNotAttributable;
       for (const [repo, n] of Object.entries(r.episodesByRepository)) total.episodesByRepository[repo] = (total.episodesByRepository[repo] ?? 0) + n;
       if (repository !== void 0 && r.episodesNotAttributable > 0 && file !== personFile(data)) {
@@ -9942,13 +10266,13 @@ ${residue.join("\n")}`);
 var MEASURES = ["replay", "false-recall", "orbit", "lab"];
 function input(file, parse) {
   try {
-    return parse(readFileSync18(file, "utf8"));
+    return parse(readFileSync19(file, "utf8"));
   } catch (error) {
     throw new Refusal(`${file}: ${error.message}`, 2);
   }
 }
 async function evalCommand(args, data) {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseArgs2({
     args,
     allowPositionals: true,
     options: {
@@ -10108,6 +10432,11 @@ async function main(argv) {
       return transcriptHook(data);
     case "pre-compact":
       return preCompactHook(data);
+    case "handoff":
+      return void console.log(handoff(rest, data, setUp(data), process.cwd()));
+    case "evidence":
+      if (rest.length !== 1) throw new Refusal("give one item id", 2);
+      return void console.log(captureEvidence(data, setUp(data), process.cwd(), rest[0]));
     case "capture":
       return captureCommand(rest, data);
     case "purge":

@@ -156,6 +156,10 @@ file paths, the session and agent ids, its estimated tokens and the time,
 never its text. A purge removes the lines of the items it deletes;
 `--older-than` removes lines older than its cut-off, and `--all` the file.
 
+### Resuming unfinished work
+
+Save the state of one worktree with `memory handoff save --goal "Migrate the ledger" --done "Schema check passed" --next "Run reconciliation"`. Read it in the next session with `memory handoff read`. The result includes the saved HEAD, any HEAD change and a revision. Pass that revision with `--replace` to update it. It expires after 48 hours, stays out of automatic recall, and can be removed with `memory handoff clear` or repository purge. A fresh worktree starts with its own handoff.
+
 ### When memory does nothing
 
 Memory fails closed and stays quiet, so when nothing is recalled or captured
@@ -480,6 +484,8 @@ the second yet (its `world_fact_feedback` rows have no read route), so that rout
 is what this asks of SCF.
 
 ## Importing what you already have
+
+For a selected offline Linear export, use `memory import --linear export.json --workspace example --project ledger --tenant acme --repo acme/api` from that repository. Review the mapping, then repeat with `--confirm`. The normalized JSON has top-level `workspace`, `project` and `records`. Each record has an immutable `id`, Linear issue or comment `url`, UTC ISO `revision`, opaque `author` ID, a `kind` of `decision` or `suggestion`, and a selected one-sentence `statement`. A `deleted` record needs only ID, URL, kind and revision. This input is a selected export prepared by the owner. No Linear credentials or network access are used. A newer revision withdraws the older evidence. Missing records say nothing about deletion or access. If access changes, run `memory purge --source <url> --with-derived` and confirm its preview. Approved decisions are searchable through normal recall.
 
 `memory import --dry-run` lists every file it would read with the number of
 statements each holds, the index links that point at nothing, and what it
@@ -813,6 +819,12 @@ withheld ones included. No MCP tool writes an instruction file, and a
 file is never committed or pushed.
 
 ## Automatic capture
+
+For local extraction, install an Ollama model and configure `"capture": {"model":"ollama","localModel":"qwen2.5:0.5b","url":"http://127.0.0.1:11434"}`. Start Ollama with `OLLAMA_NO_CLOUD=1` and confirm the local capture category with `memory init --confirm`. Capture checks installed model metadata before sending text, rejects remote models and redirects, and keeps only words from a cited redacted record. Failed requests leave the records unread. The model, route and tokens appear in the capture log. Doctor shows the configured route.
+
+A synthetic smoke run used Ollama 0.40.19 and qwen2.5:0.5b. With a metadata record, an assistant question and an owner decision to store integer cents, both Claude and Codex returned the decision at L3. One statement and two evidence sources were retained, with zero unsupported statements. Foreground extraction including CLI startup took 3.2 and 3.1 seconds on the test machine. Hook dispatch took under one second. To repeat, put the same three records into each harness format and run `memory capture --foreground` with a SessionEnd hook payload on stdin.
+
+Run `memory evidence <item-id>` in the originating repository to inspect up to three redacted transcript records around a captured citation. After consent to plan 17, new line citations record the original file identity, range and digest locally. Old items and missing sources report unavailable. A rotated or changed excerpt cannot satisfy the citation. Disable capture to disable excerpt lookup. Source purge removes the locator.
 
 At Stop and SessionEnd a hook runs `memory capture`. It hands the work to a
 detached process and returns at once, and it never fails the session. The
@@ -1281,11 +1293,17 @@ environment, and speaks one JSON object per line: it answers
 [...]}` with `{"ok": true}`, and `{"op": "answer", "question": "...",
 "path"?: "..."}` with `{"hits": ["best first", ...]}` (an empty list is
 silence). An arm with no command, one that is not installed, crashes, or does
-not confirm its telemetry is off scores zero and the scorecard says why; it
+not confirm its telemetry is off has unavailable metrics, zero completed samples and a diagnostic; it
 is sent no evidence until it confirms. A `modelBacked` arm runs three times
 and reports its spread. An `offMachine` arm, one that sends evidence to a
 hosted model or service, is skipped for a client tenant, with the reason. Any
 other name adds an arm.
+
+The version 2 external handshake includes `protocol: 2`. Every answer request includes the public `asOf` date and path when supplied. An adapter can return `{"unsupported":true}` for an input it cannot express. Each row lists planned and completed samples. The verdict lists `measured_products`. Grading phrases stay in the parent process. The auto-memory startup simulation caps the index at 200 lines and 25 KiB and omits interactive topic-file reads.
+
+To reproduce the local Engram comparison, put a version 3.7.2 executable on disk and supply an arms file containing `{"arms":{"engram":{"command":["python3","/absolute/path/to/lab/engram-arm.py","/absolute/path/to/engram"]}}}` to the public fixture command above. The adapter uses a temporary project, local MCP, five compact FTS hits and any-token matching. It ingests dated statements with paths, including code changes. It requests no model or cloud sync. The historical date filter is unsupported.
+
+On the 315-question synthetic fixture with that configuration, single-fact recall@5 was 0.822, multi-source 0, knowledge-update 0 and code-anchored hazard 0 (45 questions each). The arm abstained on 0.289 of the 45 abstention cases and retrieved stale evidence in all 45 stale-citation cases. The 45 dated questions had zero completed samples. These measurements describe this retrieval configuration on the bundled fixture.
 
 ## Code anchor providers
 

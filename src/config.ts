@@ -69,13 +69,15 @@ export interface CaptureConfig {
   model?: string;
   maxCandidates?: number;
   apiModel?: string;
+  localModel?: string;
+  url?: string;
   /** Past either cap in a local calendar day, counted from logs/capture.jsonl, capture makes no model call (#140). */
   maxCallsPerDay?: number;
   maxTokensPerDay?: number;
   /** Skip a session that read the web or another MCP server instead of labelling what it keeps (#143). */
   skipTainted?: boolean;
 }
-export const DEFAULT_CAPTURE = { enabled: true, model: 'haiku', maxCandidates: 5, apiModel: 'claude-haiku-5-5', maxCallsPerDay: 100, maxTokensPerDay: 2_000_000, skipTainted: false };
+export const DEFAULT_CAPTURE = { enabled: true, model: 'haiku', localModel: '', url: 'http://127.0.0.1:11434', maxCandidates: 5, apiModel: 'claude-haiku-5-5', maxCallsPerDay: 100, maxTokensPerDay: 2_000_000, skipTainted: false };
 export const captureSettings = (config: Config): typeof DEFAULT_CAPTURE => ({ ...DEFAULT_CAPTURE, ...config.capture });
 
 /** `decisions` names a Review Voice store and `orbit` an Orbit knowledge store (default `.orbit/knowledge.sqlite`), SQLite files, absolute or relative to the checkout; the others are text files inside it. */
@@ -221,13 +223,15 @@ export function loadConfig(data: string): Config | null {
       !ok ||
       (enabled !== undefined && typeof enabled !== 'boolean') ||
       (model !== undefined && typeof model !== 'string') ||
+      (capture.url !== undefined && (typeof capture.url !== 'string' || !plainHttp(capture.url) || !onThisMachine(new URL(capture.url)) || new URL(capture.url).origin !== capture.url.replace(/\/$/,''))) ||
+      (model === 'ollama' && (typeof capture.localModel !== 'string' || !/^[a-zA-Z0-9._:/-]{1,120}$/.test(capture.localModel) || /cloud/i.test(capture.localModel))) ||
       (apiModel !== undefined && typeof apiModel !== 'string') ||
       (skipTainted !== undefined && typeof skipTainted !== 'boolean') ||
       (maxCandidates !== undefined && !(Number.isInteger(maxCandidates) && maxCandidates >= 1 && maxCandidates <= 20)) ||
       !cap(maxCallsPerDay) ||
       !cap(maxTokensPerDay)
     ) {
-      throw new ConfigError('capture must be { enabled: true|false, model: "haiku"|"fake", maxCandidates: 1 to 20, apiModel: a model alias, maxCallsPerDay and maxTokensPerDay: whole numbers of 1 or more, skipTainted: true|false }');
+      throw new ConfigError('capture must name a local model on loopback for Ollama, or use { enabled: true|false, model: "haiku"|"fake", maxCandidates: 1 to 20, apiModel: a model alias, maxCallsPerDay and maxTokensPerDay: whole numbers of 1 or more, skipTainted: true|false }');
     }
   }
   if (c.automation !== undefined && typeof c.automation !== 'boolean') throw new ConfigError('automation must be true or false');

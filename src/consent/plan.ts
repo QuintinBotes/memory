@@ -28,6 +28,10 @@ export const DATA_CATEGORIES = [
   { id: 'shared', since: 14, text: "When you run memory import --shared in a repository that matches a tenant: the file .memory/shared.jsonl as committed at HEAD (never your uncommitted copy) is read through git. Each line's statement, type, anchors and the id it supersedes are kept as a proposal in that tenant, with team trust and the taint shared:<owner/repo>, waiting for your approval; text that reads as an instruction is quarantined. memory share, which you run in a terminal, writes that file from this repository's active repository items, and never commits or pushes it. Before you agree to this plan, the file is not read" },
   { id: 'codex', since: 15, text: "When you run memory import: Codex's own memories, the MEMORY.md and memory_summary.md files in memories and memories_v2 under its home directory (~/.codex unless CODEX_HOME is set). A model wrote them from past Codex chats, so each list item is stored as an agent-trusted proposal that waits for your approval: in the tenant of the repository it names or the checkout its block applies to, when this config is bound to that tenant, else as a person item when it names no organisation, else reported and not kept. Other files there are not read" },
   { id: 'seed', since: 16, text: "When you run memory seed --git (never in a hook): the commit subjects, bodies, dates, author and committer names and changed file paths of this repository's history, the last 12 months unless --since says otherwise, are read with git log on this machine, skipping merge commits and bots' commits. A commit whose message gives a reason (a revert with a body, or words such as because, so that, must, never) gives one sentence of it, kept only when no credential, email, handle or committer's name was in it, as an agent-trusted proposal with the commit hash and date as its evidence and the commit's files that still exist as its anchors, waiting for your approval; at most 20 per run. Names and the rest of the message are not kept. With transcriptModel set and the transcriptModel category agreed, each such commit message is sent to that model only when it is on this machine, to rewrite the sentence using the message's own words. Nothing else is sent; before you agree to this plan, git log is not read" },
+  { id: 'captureEvidence', since: 17, text: 'Captured decisions can keep a local transcript path, file identity, record range and digest in their tenant. The evidence command reopens only those redacted records on request. Purging the evidence removes its locator.' },
+  { id: 'linear', since: 17, text: 'An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence.' },
+  { id: 'localCapture', since: 17, text: 'When automatic capture explicitly selects Ollama, the redacted transcript is sent only to the configured local model on loopback. It never falls back to a hosted model.' },
+  { id: 'handoff', since: 17, text: 'A handoff you explicitly save stores the goal, completed check, next step, HEAD, time and a hash of the worktree path in the bound tenant. It expires after 48 hours and can be read and cleared from that worktree.' },
 ] as const;
 export const PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
 
@@ -66,7 +70,10 @@ export function buildConsentPlan(config: Config, storageLocation: string): Conse
     tenants: config.tenants,
     hosts: [...new Set(Object.values(config.tenants).flat().map(hostOf))].sort(),
     configs: config.configs,
-    dataCategories: DATA_CATEGORIES.map((c) => c.text),
+    dataCategories: DATA_CATEGORIES.map((c) => c.id === 'capture' && config.capture?.model === 'ollama'
+      ? c.text.replace("Anthropic's API (key ANTHROPIC_API_KEY, model set in config capture)",
+          `the local Ollama model ${config.capture.localModel} at ${config.capture.url ?? 'http://127.0.0.1:11434'}`)
+      : c.text),
     optIns: { ...config.optIns },
     automationSessions: config.automation === true,
     scfDestinations: Object.fromEntries(Object.entries(config.scf ?? {}).map(([tenant, { url }]) => [tenant, url])),

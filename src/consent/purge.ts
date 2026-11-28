@@ -27,6 +27,7 @@ export interface PurgePreview {
   checks: string[];
   /** Episodes this purge deletes. */
   episodes: number;
+  handoffs: number;
   /** Every episode in the store by the repository it came from, so the owner sees what a `--repo` purge leaves. */
   episodesByRepository: Record<string, number>;
   /** Episodes stored before their repository was recorded: a `--repo` purge keeps them, `--tenant` removes them. */
@@ -106,6 +107,7 @@ export function previewPurge(db: DatabaseSync, scope: PurgeScope): PurgePreview 
   }
   return {
     items, evidence, returnedToProposed: returnedToProposedIds.length, returnedToProposedIds, checks,
+    handoffs: count(db, `SELECT COUNT(*) AS n FROM handoffs WHERE ${x.where}`, ...x.params),
     episodes: count(db, `SELECT COUNT(*) AS n FROM episodes WHERE ${x.where}`, ...x.params), episodesByRepository,
     episodesNotAttributable: count(db, 'SELECT COUNT(*) AS n FROM episodes WHERE repository IS NULL'),
   };
@@ -125,6 +127,7 @@ export function executePurge(db: DatabaseSync, scope: PurgeScope): PurgePreview 
   const e = evidenceClause(scope);
   db.exec('BEGIN');
   try {
+    if (scope.item) db.prepare('DELETE FROM linear_records WHERE evidence_id IN (SELECT id FROM evidence WHERE item_id=?)').run(scope.item);
     db.prepare(`DELETE FROM items WHERE ${i.where}`).run(...i.params);
     if (e !== null) {
       const t = touched(e);
@@ -146,8 +149,13 @@ export function executePurge(db: DatabaseSync, scope: PurgeScope): PurgePreview 
     }
     // Failure episodes (#18) hold no item id: a purge of the whole tenant takes them all, --repo those of that repository, --older-than those before its cut-off.
     const x = episodeClause(scope);
+    db.prepare(`DELETE FROM handoffs WHERE ${x.where}`).run(...x.params);
     db.prepare(`DELETE FROM episodes WHERE ${x.where}`).run(...x.params);
     // Transcript records and compaction episodes (#12) likewise.
+    if (scope.all || scope.tenant) db.exec('DELETE FROM linear_records');
+    else if (scope.repository) db.prepare('DELETE FROM linear_records WHERE repo=?').run(scope.repository);
+    else if (scope.source) db.prepare('DELETE FROM linear_records WHERE source=?').run(scope.source);
+    else if (scope.before) db.prepare('DELETE FROM linear_records WHERE revision<?').run(scope.before);
     if (scope.all === true || scope.tenant !== undefined) db.prepare('DELETE FROM transcripts').run();
     else if (scope.repository !== undefined) db.prepare('DELETE FROM transcripts WHERE repository = ?').run(scope.repository);
     else if (scope.before !== undefined) db.prepare('DELETE FROM transcripts WHERE at < ?').run(scope.before);

@@ -1,5 +1,7 @@
 # Security
 
+With automatic capture configured for Ollama, only a loopback endpoint receives the redacted records. The local filter checks model metadata, requires local weights, rejects redirects and never retries through a hosted provider. Run the daemon with `OLLAMA_NO_CLOUD=1`. An explicit evidence read reopens the recorded local file and verifies its identity and redacted record digest. An offline Linear import uses only the explicitly mapped export.
+
 ## Reporting a vulnerability
 
 Report it privately through GitHub's private vulnerability reporting on this

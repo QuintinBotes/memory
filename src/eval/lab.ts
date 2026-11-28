@@ -35,11 +35,13 @@ const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_
 
 interface Task {
   prompt: string;
+  handoff?: {goal: string; done: string; next: string};
   memory: { scope: string; type: string; statement: string; anchor?: string }[];
   config?: Record<string, unknown>;
 }
 
 interface Run {
+  repeatedCheck?: boolean;
   agentFailed: boolean;
   passed: boolean;
   usage: { input: number; cacheRead: number; turns: number } | null;
@@ -78,6 +80,7 @@ function seed(task: string, t: Task, repo: string, data: string): void {
     const path = join(data, 'config.json');
     writeFileSync(path, JSON.stringify({ ...(JSON.parse(readFileSync(path, 'utf8')) as object), ...t.config }));
   }
+  if (t.handoff) memory(['handoff','save','--goal',t.handoff.goal,'--done',t.handoff.done,'--next',t.handoff.next]);
   for (const m of t.memory) memory(['remember', '--scope', m.scope, '--type', m.type, ...(m.anchor === undefined ? [] : ['--anchor', m.anchor]), '--', m.statement]);
 }
 
@@ -131,6 +134,7 @@ function runOnce(task: string, t: Task, arm: 'off' | 'on', n: number, agent: str
   const grade = agentFailed ? null : spawnSync(process.execPath, ['--test', ...tests], { cwd: repo, env: { PATH: process.env['PATH'] ?? '', LAB_REPO: repo }, stdio: 'ignore', timeout: 120_000 });
   const injected = readLines(injectionLog(data)).filter((e) => e.event === 'injected');
   return {
+    ...(t.handoff ? {repeatedCheck: existsSync(join(repo,'schema-runs.txt'))} : {}),
     agentFailed,
     passed: grade?.status === 0,
     usage: agentFailed ? null : usage(jsonLines(r.stdout ?? '')),
@@ -167,6 +171,7 @@ function figures(runs: Run[]) {
   return {
     samples: { runs: runs.length, agent_failed: runs.filter((r) => r.agentFailed).length },
     pass_rate: Math.round((runs.filter((r) => r.passed).length / runs.length) * 1000) / 1000,
+    ...(runs.some(r => r.repeatedCheck !== undefined) ? {repeated_completed_check: runs.filter(r => r.repeatedCheck).length} : {}),
     input_tokens: mean(used.map((u) => u.input)),
     cache_read_tokens: mean(used.map((u) => u.cacheRead)),
     turns: mean(used.map((u) => u.turns)),

@@ -52,7 +52,7 @@ async function runArm(arm: Arm, set: ReplaySet): Promise<Answer[]> {
     for (const q of set.questions) {
       const start = performance.now();
       const hits = await arm.answer(q);
-      out.push({ q, hits, ms: performance.now() - start });
+      if (hits !== null) out.push({ q, hits, ms: performance.now() - start });
     }
     return out;
   } finally {
@@ -141,14 +141,15 @@ export async function headToHead(version: string, set: ReplaySet, external: Reco
   const rows: Record<string, unknown>[] = [bars];
   const latency: Record<string, unknown>[] = [];
   for (const r of results) {
-    const base = { measure: 'head-to-head', arm: r.arm, version, status: r.status, runs: r.runs };
+    const base = { measure: 'head-to-head', arm: r.arm, kind: r.arm === 'memory' ? 'memory' : r.arm in BUILT_IN ? 'simulated-baseline' : 'external-product', version, status: r.status, runs: r.runs };
     const note = r.note === undefined ? {} : { note: r.note };
     for (const c of [...CATEGORIES, 'all'] as const) {
       const fields =
         r.status === 'measured' ? figures(c === 'all' ? r.grades : r.grades.filter((g) => g.category === c), c === 'all')
-        : { samples: set.questions.filter((q) => c === 'all' || q.category === c).length, recall_at_1: 0, recall_at_5: 0, abstained: 0, stale_recall: null, tokens_per_question: null, tokens_per_correct_item: null, ...(c === 'all' ? { abstention_precision: null } : {}) };
+        : { samples: 0, recall_at_1: null, recall_at_5: null, abstained: null, stale_recall: null, tokens_per_question: null, tokens_per_correct_item: null, ...(c === 'all' ? { abstention_precision: null } : {}) };
       const spread = r.runs > 1 && c !== 'all' ? { spread: { recall_at_5: [Math.min(...r.perRun[c]!), Math.max(...r.perRun[c]!)] } } : {};
-      rows.push({ ...base, category: c, ...fields, ...spread, ...note });
+      const planned = set.questions.filter(q => c === 'all' || q.category === c).length;
+      rows.push({ ...base, category: c, ...fields, planned_samples: planned, ...spread, ...note });
     }
     const ms = r.grades.map((g) => g.ms);
     const p95 = pct(ms, 95);
@@ -159,51 +160,50 @@ export async function headToHead(version: string, set: ReplaySet, external: Reco
   }
 
   // The verdict: memory against the best alternative on each bar.
-  const score = (r: Result, bar: string): number => {
-    if (r.status !== 'measured') return 0;
-    const of = (c: string): Record<string, unknown> => figures(c === 'all' ? r.grades : r.grades.filter((g) => g.category === c), c === 'all');
-    const n = (v: unknown): number => (typeof v === 'number' ? v : 0);
-    if (bar === 'knowledge-update') return n(of(bar)['recall_at_1']);
-    if (bar === 'abstention') return n(of('all')['abstention_precision']);
-    if (bar === 'stale-citation') return 1 - n(of(bar)['stale_recall'] ?? 1);
-    return n(of(bar)['recall_at_5']);
-  };
-  const memory = results.find((r) => r.arm === 'memory')!;
-  const alternatives = results.filter((r) => r.arm !== 'memory' && r.arm !== 'off' && r.status !== 'skipped');
+  const memory = results.find(r => r.arm === 'memory')!;
+  const alternatives = results.filter(r => r.arm !== 'memory' && r.arm !== 'off' && r.status === 'measured');
   const checks: Record<string, unknown>[] = [];
-  for (const bar of ['knowledge-update', 'abstention', 'stale-citation', 'single-fact', 'multi-source'] as const) {
-    const best = alternatives.reduce((a, b) => (score(b, bar) > score(a, bar) ? b : a));
-    const [mine, theirs] = [r3(score(memory, bar)), r3(score(best, bar))];
-    const meets = bar === 'single-fact' || bar === 'multi-source' ? mine >= theirs - 0.05 : mine >= theirs;
-    checks.push({ bar, memory: mine, best_alternative: theirs, best_arm: best.arm, meets });
+  for (const [bar, category, metric] of [
+    ['knowledge-update', 'knowledge-update', 'recall_at_1'], ['abstention','all','abstention_precision'],
+    ['stale-citation','stale-citation','stale_recall'], ['single-fact','single-fact','recall_at_5'],
+    ['multi-source','multi-source','recall_at_5'], ['tokens-per-correct-item','all','tokens_per_correct_item'],
+  ] as const) {
+    const score = (r: Result) => {
+      const grades = category === 'all' ? r.grades : r.grades.filter(g => g.category === category);
+      if (grades.length !== set.questions.filter(q => category === 'all' || q.category === category).length) return null;
+      const stats = figures(grades, category === 'all');
+      const value = stats[metric];
+      if (typeof value !== 'number') return null;
+      return {arm:r.arm, value: metric === 'stale_recall' ? r3(1-value) : value, rank: metric === 'tokens_per_correct_item' ? Number(stats['recall_at_5']) : metric === 'stale_recall' ? 1-value : value};
+    };
+    const mine = score(memory)?.value ?? null;
+    const best = alternatives.map(score).filter(x => x !== null).sort((a,b) => b.rank-a.rank)[0];
+    const meets = !best || mine === null ? null : metric === 'tokens_per_correct_item' ? mine*5 <= best.value :
+      mine >= best.value - (metric === 'recall_at_5' ? 0.05 : 0);
+    checks.push({bar, memory:mine, best_alternative:best?.value ?? null, best_arm:best?.arm ?? null, meets});
   }
-  const tokens = (r: Result): number | null => (r.status === 'measured' ? (figures(r.grades, true)['tokens_per_correct_item'] as number | null) : null);
-  const recall = (r: Result): number => (r.status === 'measured' ? ((figures(r.grades, true)['recall_at_5'] as number | null) ?? 0) : 0);
-  const best = alternatives.reduce((a, b) => (recall(b) > recall(a) ? b : a));
-  const [mine, theirs] = [tokens(memory), tokens(best)];
-  checks.push({ bar: 'tokens-per-correct-item', memory: mine, best_alternative: theirs, best_arm: best.arm, meets: mine !== null && (theirs === null || mine * 5 <= theirs) });
 
   // SC-003: memory's misses that another arm found, and of them the ones whose item shares no word with the question.
   let elsewhere = 0;
   let vocabulary = 0;
-  memory.answers.forEach((a, i) => {
+  memory.answers.forEach((a) => {
     a.q.keys.forEach((key, k) => {
       if (a.hits.slice(0, 5).some((h) => holds(h, key))) return;
-      if (!results.some((r) => r !== memory && r.answers[i]?.hits.slice(0, 5).some((h) => holds(h, key)))) return;
+      if (!results.some((r) => r !== memory && r.answers.find(other => other.q.id === a.q.id)?.hits.slice(0, 5).some((h) => holds(h, key)))) return;
       elsewhere++;
       if (sharesNoWord(a.q.question, a.q.statements[k]!)) vocabulary++;
     });
   });
   const sampled = sample(results.flatMap((r) => r.answers.map((a) => ({ arm: r.arm, q: a.q, hits: a.hits }))));
   const share = elsewhere === 0 ? null : r3(vocabulary / elsewhere);
-  const misses = checks.filter((c) => !c.meets).map((c) => c.bar);
+  const misses = checks.filter((c) => c.meets === false).map((c) => c.bar);
   const verdict = {
     measure: 'head-to-head-verdict', version, tenant: set.tenant, since: set.since,
     replay_set: {
       questions: set.questions.length, ingested: set.ingest.length, dropped: set.dropped,
       by_category: Object.fromEntries(CATEGORIES.map((c) => [c, set.questions.filter((q) => q.category === c).length])),
     },
-    checks, misses,
+    measured_products: alternatives.filter(r => !(r.arm in BUILT_IN) && r.grades.length > 0).map(r => r.arm), checks, misses,
     vocabulary_misses: vocabulary, memory_misses_found_elsewhere: elsewhere, vocabulary_miss_share: share,
     matcher_precision: precision(sampled, checked, join(out, 'sample.jsonl')),
   };

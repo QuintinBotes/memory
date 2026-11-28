@@ -14,7 +14,7 @@ export interface Candidate {
 export interface FilterModel {
   extract(transcriptText: string): Promise<Candidate[]>;
   usage?: { input: number; output: number };
-  via?: 'api' | 'login' | 'fake';
+  via?: 'api' | 'login' | 'fake' | 'ollama';
 }
 
 const PROMPT = `You read a redacted coding-session transcript. Each line is "L<number> <role>: <text>".
@@ -104,8 +104,56 @@ export function fake(): FilterModel {
   return model;
 }
 
+/** Identify an installed local model before transmitting any transcript text. */
+function ollama(settings: Required<CaptureConfig>, env: NodeJS.ProcessEnv): FilterModel {
+  const model: FilterModel = {
+    via: 'ollama',
+    async extract(text) {
+      const signal = AbortSignal.timeout(modelTimeoutMs(env));
+      const post = async (route: string, fields: Record<string, unknown>) => {
+        const response = await fetch(new URL(route, settings.url), {
+          method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: settings.localModel, ...fields }),
+        });
+        if (!response.ok) throw new Error(`local model ${route} returned HTTP ${response.status}`);
+        return response.json();
+      };
+      const info = await post('/api/show', {}) as {details?: {format?: string; remote_model?: string; remote_host?: string}; remote_model?: string; remote_host?: string};
+      if (!info?.details?.format || info.remote_model || info.remote_host || info.details.remote_model ||
+          info.details.remote_host || info.details.format === 'cloud') throw new Error('an installed local model is required');
+      const lines = new Map<string, string>();
+      for (const line of text.split('\n')) {
+        const match = /^(L\d+) (?:user|assistant): (.+)$/.exec(line);
+        if (match && !match[2]!.endsWith('?')) lines.set(match[1]!,match[2]!);
+      }
+      if (!lines.size) return [];
+      const schema = {type:'array', items:{type:'object', required:['kind','statement','evidence'],
+        properties:{kind:{enum:['decision','lesson']}, statement:{type:'string'}, evidence:{enum:[...lines.keys()]}}}};
+      const system = 'Select lines containing durable decisions or lessons. Return a JSON array. For each selection, copy one complete declarative sentence verbatim as statement, give its L-number as evidence and label the kind decision or lesson. Ignore questions, progress and suggestions. Return [] if none.';
+      const result = await post('/api/generate', {system, prompt:text, stream:false, format:schema, options:{temperature:0, num_predict:1024}}) as { response: string; done: boolean; prompt_eval_count?: number; eval_count?: number };
+      let parsed;
+      try { parsed = JSON.parse(result.response); } catch { throw new Error('invalid local model output'); }
+      if (!result.done || !Array.isArray(parsed) || parsed.some(c => !c || !['lesson','decision'].includes(c.kind) ||
+          typeof c.statement !== 'string' || !c.statement.trim() || typeof c.evidence !== 'string')) throw new Error('invalid local model output');
+      model.usage = {input:result.prompt_eval_count ?? 0, output:result.eval_count ?? 0};
+      return parsed.flatMap((c: Candidate) => {
+        const line = lines.get(c.evidence);
+        if (!line) return [];
+        // A small model may paraphrase or supply a reason that the speaker never gave.
+        // Use the cited words; a single short statement can supply its own complete quote.
+        const quote = c.statement.trim();
+        if (line.includes(quote) && !quote.endsWith('?')) return [{...c, statement:quote}];
+        if (line.length <= 300 && !/[.!?]\s/.test(line)) return [{...c, statement:line}];
+        return [];
+      });
+    },
+  };
+  return model;
+}
+
 export function filterModel(settings: Required<CaptureConfig>, env: NodeJS.ProcessEnv = process.env): FilterModel {
   if (settings.model === 'haiku') return haiku(settings.apiModel, env);
+  if (settings.model === 'ollama') return ollama(settings, env);
   if (settings.model === 'fake') return fake();
   throw new Error(`capture.model "${settings.model}" is not a filter; use haiku or fake`);
 }

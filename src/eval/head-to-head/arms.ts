@@ -19,7 +19,7 @@ import type { Evidence, Question, ReplaySet } from './replay-set.ts';
  */
 export interface Arm {
   ingest(set: ReplaySet): Promise<void>;
-  answer(q: Question): Promise<string[]>;
+  answer(q: Question): Promise<string[] | null>;
   close(): void;
 }
 
@@ -92,6 +92,8 @@ export function autoMemoryArm(): Arm {
     async ingest(s) {
       const lines = s.ingest.filter((e) => e.kind !== 'code-change').map((e) => `- ${e.statement}${e.path === undefined ? '' : ` (${e.path})`}`);
       text = ['# Memory', ...lines].slice(0, AUTO_MEMORY_LINES).join('\n');
+      const bytes = Buffer.from(text);
+      if (bytes.length > 25 * 1024) text = new TextDecoder().decode(bytes.subarray(0, 25 * 1024), { stream: true });
       if (lines.length === 0) text = '';
     },
     async answer() { return text === '' ? [] : [text]; },
@@ -186,19 +188,24 @@ export function externalArm(name: string, spec: ExternalSpec): Arm {
         replies.push(line);
         waiting?.();
       });
-      const hello = await call({ op: 'hello', arm: name }, ANSWER_MS);
+      const hello = await call({ op: 'hello', arm: name, protocol: 2 }, ANSWER_MS);
       if (hello['telemetry'] !== 'off') throw (failed = new ArmFailed(`${name} did not confirm its telemetry is off, so it was sent no evidence`));
-      await call({ op: 'ingest', tenant: set.tenant, repository: set.repository, evidence: set.ingest }, INGEST_MS);
+      const evidence = set.ingest.map(({ key: _gradingKey, ...record }) => record);
+      const ack = await call({ op: 'ingest', tenant: set.tenant, repository: set.repository, evidence }, INGEST_MS);
+      if (ack['ok'] !== true) throw new ArmFailed(`${name} did not accept the evidence`);
     },
     async answer(q) {
-      const reply = await call({ op: 'answer', question: q.question, ...(q.path !== undefined ? { path: q.path } : {}) }, ANSWER_MS);
+      const reply = await call({ op: 'answer', question: q.question, ...(q.asOf === undefined ? {} : { asOf: q.asOf }), ...(q.path !== undefined ? { path: q.path } : {}) }, ANSWER_MS);
+      if (reply['unsupported'] === true) return null;
       const hits = reply['hits'];
       if (!Array.isArray(hits) || !hits.every((h) => typeof h === 'string')) throw (failed = new ArmFailed(`${name} crashed: an answer without a hits list of text`));
       return hits as string[];
     },
     close() {
       child?.removeAllListeners('exit');
-      child?.kill();
+      child?.stdin.end();
+      const process = child;
+      if (process) setTimeout(() => { if (process.exitCode === null) process.kill(); }, 1000).unref();
     },
   };
 }
