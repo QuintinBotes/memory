@@ -33,3 +33,16 @@ test('selected offline Linear revisions are reviewable, retryable and removable'
   assert.equal(db.prepare('SELECT count(*) n FROM evidence WHERE source_ref=?').get(record.url).n,0);
   db.close();
 });
+
+test('two Linear comments need separate permalinks in preview and on a later import', () => {
+  const s=setup();
+  const file=join(s.base,'linear.json');
+  const args=['import','--linear',file,'--workspace','example','--project','ledger','--tenant','acme','--repo','acme/api'];
+  const record={id:'one',url:'https://linear.app/example/issue/API-1',author:'a',revision:'2026-01-01T00:00:00Z',kind:'decision',statement:'The ledger uses cents.'};
+  const doc=records=>writeFileSync(file,JSON.stringify({workspace:'example',project:'ledger',records}));
+  const runImport=confirm=>run(confirm?[...args,'--confirm']:args,{cwd:s.acmeApi,data:s.data,config:s.configA});
+  doc([record,{...record,id:'two'}]);
+  assert.match(runImport(false).stderr,/distinct.*URL/);
+  doc([record]); assert.equal(runImport(true).status,0);
+  doc([{...record,id:'two'}]); assert.match(runImport(true).stderr,/distinct.*URL/);
+});

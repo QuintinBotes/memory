@@ -30,12 +30,19 @@ export function importLinear(data: string, tenant: string, repo: string, workspa
       throw new Refusal('export must match the selected workspace and project and contain at most 1000 records', 2);
     records = doc.records.map((r: unknown) => parseRecord(r, workspace));
   } finally { closeSync(fd); }
+  const owners = new Map<string, string>();
+  for (const record of records) {
+    if (owners.has(record.url) && owners.get(record.url) !== record.id) throw new Refusal('distinct Linear records need distinct source URLs; use the permalink for each comment', 2);
+    owners.set(record.url, record.id);
+  }
   if (!confirm) return {workspace, project, tenant, repository: repo, selected: records.length, preview: true};
   const db = openStore(tenantFile(data, tenant), true)!;
   try {
     return inTransaction(db, () => {
       let changed = 0;
       for (const r of records) {
+        const existing = db.prepare('SELECT record FROM linear_records WHERE repo=? AND workspace=? AND project=? AND source=?').get(repo,workspace,project,r.url);
+        if (existing && existing.record !== r.id) throw new Refusal('distinct Linear records need distinct source URLs; use the permalink for each comment', 2);
         const key = [repo, workspace, project, r.id];
         const old = db.prepare('SELECT revision,source,evidence_id FROM linear_records WHERE repo=? AND workspace=? AND project=? AND record=?').get(...key);
         if (old && String(old.revision) >= r.revision) continue;

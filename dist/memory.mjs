@@ -1619,7 +1619,10 @@ function buildConsentPlan(config, storageLocation) {
     tenants: config.tenants,
     hosts: [...new Set(Object.values(config.tenants).flat().map(hostOf))].sort(),
     configs: config.configs,
-    dataCategories: DATA_CATEGORIES.map((c) => c.id === "capture" && config.capture?.model === "ollama" ? `Automatic capture uses the local model ${config.capture.localModel} at ${config.capture.url ?? "http://127.0.0.1:11434"} with redaction and private-span removal.` : c.text),
+    dataCategories: DATA_CATEGORIES.map((c) => c.id === "capture" && config.capture?.model === "ollama" ? c.text.replace(
+      "Anthropic's API (key ANTHROPIC_API_KEY, model set in config capture)",
+      `the local Ollama model ${config.capture.localModel} at ${config.capture.url ?? "http://127.0.0.1:11434"}`
+    ) : c.text),
     optIns: { ...config.optIns },
     automationSessions: config.automation === true,
     scfDestinations: Object.fromEntries(Object.entries(config.scf ?? {}).map(([tenant, { url }]) => [tenant, url])),
@@ -5499,12 +5502,19 @@ function importLinear(data, tenant, repo, workspace, project, file, confirm) {
   } finally {
     closeSync4(fd);
   }
+  const owners = /* @__PURE__ */ new Map();
+  for (const record of records) {
+    if (owners.has(record.url) && owners.get(record.url) !== record.id) throw new Refusal("distinct Linear records need distinct source URLs; use the permalink for each comment", 2);
+    owners.set(record.url, record.id);
+  }
   if (!confirm) return { workspace, project, tenant, repository: repo, selected: records.length, preview: true };
   const db = openStore(tenantFile(data, tenant), true);
   try {
     return inTransaction(db, () => {
       let changed = 0;
       for (const r of records) {
+        const existing = db.prepare("SELECT record FROM linear_records WHERE repo=? AND workspace=? AND project=? AND source=?").get(repo, workspace, project, r.url);
+        if (existing && existing.record !== r.id) throw new Refusal("distinct Linear records need distinct source URLs; use the permalink for each comment", 2);
         const key2 = [repo, workspace, project, r.id];
         const old = db.prepare("SELECT revision,source,evidence_id FROM linear_records WHERE repo=? AND workspace=? AND project=? AND record=?").get(...key2);
         if (old && String(old.revision) >= r.revision) continue;

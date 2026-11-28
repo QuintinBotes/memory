@@ -71,7 +71,8 @@ export function buildConsentPlan(config: Config, storageLocation: string): Conse
     hosts: [...new Set(Object.values(config.tenants).flat().map(hostOf))].sort(),
     configs: config.configs,
     dataCategories: DATA_CATEGORIES.map((c) => c.id === 'capture' && config.capture?.model === 'ollama'
-      ? `Automatic capture uses the local model ${config.capture.localModel} at ${config.capture.url ?? 'http://127.0.0.1:11434'} with redaction and private-span removal.`
+      ? c.text.replace("Anthropic's API (key ANTHROPIC_API_KEY, model set in config capture)",
+          `the local Ollama model ${config.capture.localModel} at ${config.capture.url ?? 'http://127.0.0.1:11434'}`)
       : c.text),
     optIns: { ...config.optIns },
     automationSessions: config.automation === true,
