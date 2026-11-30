@@ -1274,7 +1274,12 @@ function closeQuestion(db, id) {
 function textMatches(db, terms) {
   if (terms.length === 0) return /* @__PURE__ */ new Map();
   const rows = db.prepare("SELECT item_id, bm25(items_fts, 0, 1, 0.5) AS rank FROM items_fts WHERE items_fts MATCH ?").all(terms.map((t) => `"${t}"`).join(" OR "));
-  return new Map(rows.map((r) => [r.item_id, r.rank]));
+  if (terms.length <= 4) return new Map(rows.map((r) => [r.item_id, r.rank]));
+  const shared = /* @__PURE__ */ new Map();
+  for (const t of terms) {
+    for (const r of db.prepare("SELECT item_id FROM items_fts WHERE items_fts MATCH ?").all(`"${t}"`)) shared.set(r.item_id, (shared.get(r.item_id) ?? 0) + 1);
+  }
+  return new Map(rows.filter((r) => (shared.get(r.item_id) ?? 0) * 4 >= terms.length).map((r) => [r.item_id, r.rank]));
 }
 function knownItem(db, c) {
   return db.prepare(
@@ -1324,6 +1329,7 @@ var provingTest = (anchors) => {
 };
 var cut = (text5, room) => text5.length <= room ? text5 : `${text5.slice(0, Math.max(0, room - 1))}\u2026`;
 var cutLeft = (text5, room) => text5.length <= room ? text5 : `\u2026${text5.slice(text5.length - room + 1)}`;
+var cutMiddle = (text5, room) => text5.length <= room ? text5 : `${text5.slice(0, Math.ceil((room - 1) / 2))}\u2026${text5.slice(text5.length - Math.floor((room - 1) / 2))}`;
 function leanRow(item, why = "", maxTokens = Infinity) {
   const where2 = safe(item.anchors.map(location).join(", "));
   const source = item.source !== "" && item.source !== "remember" ? safe(item.source) : "";
@@ -1336,7 +1342,7 @@ function leanRow(item, why = "", maxTokens = Infinity) {
   const room = maxTokens * 4;
   if (row4.length <= room) return row4;
   for (const [n, k, tst, taint, w] of [[40, 40, 50, Infinity, Infinity], [30, 30, 40, 40, 60], [16, 16, 24, 16, 24]]) {
-    const [src, loc, p, ta, wh] = [cutLeft(source, n), cutLeft(where2, k), cutLeft(proof, tst), cut(taintText, taint), cut(why, w)];
+    const [src, loc, p, ta, wh] = [cutMiddle(source, n), cutLeft(where2, k), cutLeft(proof, tst), cut(taintText, taint), cut(why, w)];
     const space = room - build("", src, loc, p, ta, wh).length;
     if (space >= MIN_STATEMENT || n === 16) return cut(build(cut(statement, Math.max(0, space)), src, loc, p, ta, wh), room);
   }
@@ -4323,7 +4329,7 @@ async function search(args, data, config, context, cwd) {
   const note = found.note + (elsewhere && paths.length > 0 ? `Paths are not matched against anchors: ${reach.repository} is not this checkout.
 ` : "");
   if (found.hits.length === 0) return `${note}No memory item matches.`;
-  return note + fence(ITEMS_LABEL, found.hits.map((h) => `${leanRow(h.item, h.why, LEAN_ROW_TOKENS)}
+  return note + fence(ITEMS_LABEL, found.hits.map((h) => `${leanRow(h.item, h.why, Math.floor(LEAN_ROW_TOKENS * RANKING.limit / found.hits.length))}
 `).join(""));
 }
 async function searchHits(query, paths, data, config, context, cwd, session, reach, asOf) {

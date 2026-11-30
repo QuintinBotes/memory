@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stop quarantining a command named in a descriptive sentence, and show the matched text with each quarantine rule (#176).
 
 - Quarantine a reworded copy of a quarantined or rejected proposal from the same source, and name the sibling (#179).
+- A search needs a quarter of the query's terms to match before text earns points, so one shared word of a long query is no match (#172).
+
+- Search rows use unused answer budget when few rows return, and a long capture source is cut in the middle, keeping its kind prefix (#173).
 
 - Open several selected search hits with one budgeted `memory_get` call (#169).
 

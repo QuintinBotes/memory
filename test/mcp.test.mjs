@@ -32,7 +32,7 @@ const items = (data, file) => {
 const idOf = (s, text, file = 'tenants/acme.sqlite') => items(s.data, file).find((r) => r.statement === text).id;
 const rowsOf = (text) => fenced(text).filter((l) => l.startsWith('['));
 
-test('memory_search returns ranked lean rows of at most 60 tokens, each with a why listing its points', () => {
+test('memory_search returns ranked lean rows within the shared answer budget, each with a why listing its points', () => {
   const s = seeded();
   const [search] = tools(s.acmeApi, s.data, s.configA, [['memory_search', { query: 'ledger lock settlement units health', paths: ['src/ledger.ts'] }]]);
   assert.equal(search.isError, false, search.text);
@@ -40,7 +40,7 @@ test('memory_search returns ranked lean rows of at most 60 tokens, each with a w
   assert.ok(rows.length >= 3, search.text);
   assert.match(rows[0], new RegExp(`^\\[m-[0-9a-f]{10}\\] hazard · src/ledger\\.ts:1 · ${LOCK} \\(https://github\\.com/acme/api/pull/81\\)`), 'the anchored item ranks first');
   for (const row of rows) {
-    assert.ok(tokens(row) <= 60, `${tokens(row)} tokens: ${row}`);
+    assert.ok(tokens(row) <= 600 / rows.length, `${tokens(row)} tokens: ${row}`);
     assert.match(row, /· why: /);
     const why = row.slice(row.indexOf('· why: ') + 7);
     const points = [...why.matchAll(/(-?\d+(?:\.\d+)?)(?=,|$)/g)].map((m) => Number(m[1]));
@@ -49,7 +49,33 @@ test('memory_search returns ranked lean rows of at most 60 tokens, each with a w
   assert.match(rows[0], /why: anchor 4, repository 2, text [\d.]+, confidence high 2$/);
   const long = rows.find((r) => r.includes('The settlement batch'));
   assert.ok(long, 'the long item is found');
-  assert.match(long, /…/, 'a long statement is cut in the row; memory_get has it whole');
+  assert.ok(long.includes(LONG), 'few rows leave budget, so the long statement is whole');
+});
+
+test('memory_search cuts long rows once many rows fill the budget, keeping the kind prefix of a capture source', () => {
+  const s = setup();
+  const source = `capture:claude-code:${'0123456789abcdef'.repeat(4)}.jsonl`;
+  for (let i = 0; i < 10; i++) {
+    const r = remember(s.acmeApi, s.data, s.configA, `Batch ${i} zebra ${'reconciles every pending transfer against the ledger '.repeat(5)}`, '--scope', 'repository', '--type', 'decision', '--source', source);
+    assert.equal(r.status, 0, r.stderr);
+  }
+  const [search] = tools(s.acmeApi, s.data, s.configA, [['memory_search', { query: 'zebra reconciles' }]]);
+  const rows = rowsOf(search.text);
+  assert.equal(rows.length, 10, search.text);
+  for (const row of rows) {
+    assert.ok(tokens(row) <= 60, row);
+    assert.match(row, /…/);
+  }
+});
+
+test('memory_search needs a quarter of the query terms to match: one shared word of six is no match', () => {
+  const s = seeded();
+  const [weak, strong] = tools(s.acmeApi, s.data, s.configA, [
+    ['memory_search', { query: 'ledger quantum zebra violin orchard harbor' }],
+    ['memory_search', { query: 'ledger lock consume' }],
+  ]);
+  assert.match(weak.text, /No memory item matches\./);
+  assert.match(strong.text, new RegExp(LOCK));
 });
 
 test('memory_get returns the item with its evidence and anchor status, as rows by default and as JSON when asked', () => {
@@ -322,13 +348,13 @@ test('memory_get reports a gone citation even on an item an agent reported stale
   assert.equal(JSON.parse(fenced(json.text).join('\n')).anchorStatus, 'path gone');
 });
 
-test('a long unanchored statement with no source still fits its row in 60 tokens', () => {
+test('a long unanchored statement with no source still fits its row in the answer budget', () => {
   const s = setup();
   const statement = 'ledger '.repeat(40).trim();
   assert.equal(remember(s.acmeApi, s.data, s.configA, statement, '--scope', 'repository').status, 0);
   const [search] = tools(s.acmeApi, s.data, s.configA, [['memory_search', { query: 'ledger' }]]);
   const [row] = rowsOf(search.text);
-  assert.ok(tokens(row) <= 60, `${tokens(row)} tokens: ${row}`);
+  assert.ok(tokens(row) <= 600, `${tokens(row)} tokens: ${row}`);
 });
 
 test('the repository root as a path overlaps every anchored item', () => {
