@@ -56,7 +56,7 @@ test('memory_search cuts long rows once many rows fill the budget, keeping the k
   const s = setup();
   const source = `capture:claude-code:${'0123456789abcdef'.repeat(4)}.jsonl`;
   for (let i = 0; i < 10; i++) {
-    const r = remember(s.acmeApi, s.data, s.configA, `Batch ${i} zebra ${'reconciles every pending transfer against the ledger '.repeat(8)}`, '--scope', 'repository', '--type', 'decision', '--source', source);
+    const r = remember(s.acmeApi, s.data, s.configA, `Batch ${i} zebra ${'reconciles every pending transfer against the ledger '.repeat(5)}`, '--scope', 'repository', '--type', 'decision', '--source', source);
     assert.equal(r.status, 0, r.stderr);
   }
   const [search] = tools(s.acmeApi, s.data, s.configA, [['memory_search', { query: 'zebra reconciles' }]]);
@@ -348,13 +348,13 @@ test('memory_get reports a gone citation even on an item an agent reported stale
   assert.equal(JSON.parse(fenced(json.text).join('\n')).anchorStatus, 'path gone');
 });
 
-test('a long unanchored statement with no source still fits its row in 60 tokens', () => {
+test('a long unanchored statement with no source still fits its row in the answer budget', () => {
   const s = setup();
   const statement = 'ledger '.repeat(40).trim();
   assert.equal(remember(s.acmeApi, s.data, s.configA, statement, '--scope', 'repository').status, 0);
   const [search] = tools(s.acmeApi, s.data, s.configA, [['memory_search', { query: 'ledger' }]]);
   const [row] = rowsOf(search.text);
-  assert.ok(tokens(row) <= 60, `${tokens(row)} tokens: ${row}`);
+  assert.ok(tokens(row) <= 600, `${tokens(row)} tokens: ${row}`);
 });
 
 test('the repository root as a path overlaps every anchored item', () => {

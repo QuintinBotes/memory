@@ -202,7 +202,7 @@ test('export --repo and --all-repos limit what is written, and the default is un
 
 // --- agents
 
-const search = (s, cwd, args) => tools(cwd, s.data, s.configA, [['memory_search', { query: 'ledger pages render zephyr habit health endpoint', ...args }]])[0];
+const search = (s, cwd, args) => tools(cwd, s.data, s.configA, [['memory_search', { query: 'ledger entries pages render zephyr habit health endpoint', ...args }]])[0];
 
 test('memory_search without repository is unchanged, and with repository searches that repository', () => {
   const s = seeded();

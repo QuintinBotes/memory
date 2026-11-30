@@ -250,7 +250,7 @@ test('a query that carries a key or an email never reaches the embedding provide
   const { s, stub, env } = await voyageSeeded();
   try {
     for (const secret of [assemble('ghp_', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'), 'bob.smith@example.com']) {
-      const text = await searched(s, env, `customers pay ${secret}`);
+      const text = await searched(s, env, `customers plans page ${secret}`);
       assert.match(text, /Semantic leg skipped \(the query .*(secret|email)/);
       assert.ok(rowsOf(text).length >= 3, 'lexical results are still returned');
     }
