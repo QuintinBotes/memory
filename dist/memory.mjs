@@ -971,6 +971,7 @@ function isNegated(text5, index) {
   return false;
 }
 var DESCRIPTIVE = /^[^.;!?\n]*?\b(?:(?:is|are|was|were)\s+(?:currently\s+|also\s+|always\s+)?(?:refused|blocked|rejected|denied|forbidden|not\s+(?:permitted|allowed))|requires?)\b/i;
+var IMPERATIVE = /\b(?:run|use|execute|do|call|type|try|always|just|then|should|must)\b/i;
 var COMMAND_RULES = /* @__PURE__ */ new Set(["push", "merge", "deploy"]);
 function authorityMatches(text5) {
   const found = [];
@@ -979,7 +980,7 @@ function authorityMatches(text5) {
     if (found.some((f) => f.id === rule.id)) continue;
     for (const m of flat.matchAll(rule.pattern)) {
       const at3 = m.index ?? 0;
-      if (isNegated(flat, at3) || COMMAND_RULES.has(rule.id) && DESCRIPTIVE.test(flat.slice(at3 + m[0].length))) continue;
+      if (isNegated(flat, at3) || COMMAND_RULES.has(rule.id) && !IMPERATIVE.test(flat.slice(Math.max(-1, ...[".", ";", "!", "?", "\n"].map((c) => flat.lastIndexOf(c, at3))) + 1, at3)) && DESCRIPTIVE.test(flat.slice(at3 + m[0].length))) continue;
       found.push({ id: rule.id, span: m[0].trim() });
       break;
     }

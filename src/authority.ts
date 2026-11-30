@@ -152,6 +152,8 @@ function isNegated(text: string, index: number): boolean {
 // fact about the command, not an instruction to run it. shortcut: the sentence's later clauses are not weighed, so
 // "run it, which requires approval" passes; upgrade if that is abused.
 const DESCRIPTIVE = /^[^.;!?\n]*?\b(?:(?:is|are|was|were)\s+(?:currently\s+|also\s+|always\s+)?(?:refused|blocked|rejected|denied|forbidden|not\s+(?:permitted|allowed))|requires?)\b/i;
+// An imperative before the command in its sentence makes it an instruction whatever the sentence adds.
+const IMPERATIVE = /\b(?:run|use|execute|do|call|type|try|always|just|then|should|must)\b/i;
 const COMMAND_RULES = new Set(['push', 'merge', 'deploy']);
 
 /**
@@ -165,7 +167,7 @@ export function authorityMatches(text: string): { id: string; span: string }[] {
     if (found.some((f) => f.id === rule.id)) continue;
     for (const m of flat.matchAll(rule.pattern)) {
       const at = m.index ?? 0;
-      if (isNegated(flat, at) || (COMMAND_RULES.has(rule.id) && DESCRIPTIVE.test(flat.slice(at + m[0].length)))) continue;
+      if (isNegated(flat, at) || (COMMAND_RULES.has(rule.id) && !IMPERATIVE.test(flat.slice(Math.max(-1, ...[".", ";", "!", "?", "\n"].map((c) => flat.lastIndexOf(c, at))) + 1, at)) && DESCRIPTIVE.test(flat.slice(at + m[0].length)))) continue;
       found.push({ id: rule.id, span: m[0].trim() });
       break;
     }
