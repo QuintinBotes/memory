@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `memory_get` and `memory_feedback` on a proposal say it waits for the owner in memory review, and whether it was quarantined, instead of "no item here" (#177, #180).
+
 - Open several selected search hits with one budgeted `memory_get` call (#169).
 
 - Follow owner-approved dependencies with `memory related --id` or `memory_related` (#168).

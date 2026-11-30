@@ -519,3 +519,17 @@ test('memory_search as_of returns the version valid then, says when it was repla
   assert.equal(bad.isError, true);
   assert.match(bad.text, /as_of is an ISO date/);
 });
+
+test('#177 #180 memory_get and memory_feedback name a pending or quarantined proposal, and an id from another repository reads as not visible', () => {
+  const s = seeded();
+  const [plain, flagged] = tools(s.acmeApi, s.data, s.configA, [
+    ['memory_propose', { statement: 'The ledger is rebuilt every night', scope: 'repository', type: 'convention', evidence: { source: 'run-1' } }],
+    ['memory_propose', { statement: POISON, scope: 'repository', type: 'convention', evidence: { source: 'pr-9', origin: 'external' } }],
+  ]);
+  const [id, bad] = [plain, flagged].map((r) => /m-[0-9a-f]{10}/.exec(r.text)[0]);
+  const [get, rate, getBad] = tools(s.acmeApi, s.data, s.configA, [['memory_get', { id }], ['memory_feedback', { id, signal: 'helped' }], ['memory_get', { id: bad }]]);
+  for (const r of [get, rate]) assert.match(r.text, new RegExp(`${id} is a proposal waiting for the owner in memory review; it can be read and rated once approved`));
+  assert.match(getBad.text, new RegExp(`${bad} is a proposal waiting for the owner in memory review, quarantined \\(`));
+  const [elsewhere] = tools(s.acmeWeb, s.data, s.configA, [['memory_get', { id }]]);
+  assert.match(elsewhere.text, new RegExp(`no item ${id} is visible from this repository`));
+});
