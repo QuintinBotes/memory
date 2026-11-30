@@ -52,13 +52,28 @@ function unquote(v) {
   }
 }
 var lines = (text5) => text5.split(/\r?\n/);
+var TYPE_OF = { user: "preference", feedback: "convention", project: "decision", reference: "precedent" };
+var TOPIC = /^(?:how|where|what|when|why|which)\b|\?$/i;
 function markdown(text5) {
   const all = lines(text5);
   if (all[0]?.trim() === "---") {
     const end = all.findIndex((l, i) => i > 0 && l.trim() === "---");
+    const raw = all.slice(1, Math.max(end, 1)).map((l) => /^type:\s*(\S+)\s*$/.exec(l)?.[1]).find(Boolean) ?? "";
+    const mapped = TYPE_OF[raw.replace(/^["']|["']$/g, "")];
+    const base2 = mapped ? { type: mapped } : {};
     for (let i = 1; i < end; i++) {
       const m = /^description:\s*(.*?)\s*$/.exec(all[i]);
-      if (m && m[1] !== "" && !/^[>|]/.test(m[1])) return parsed([{ line: i + 1, text: unquote(m[1]) }]);
+      if (m && m[1] !== "" && !/^[>|]/.test(m[1])) {
+        const description = unquote(m[1]);
+        if (TOPIC.test(description.trim())) {
+          let first2 = end + 1;
+          while (first2 < all.length && (all[first2].trim() === "" || /^#/.test(all[first2]))) first2++;
+          const para = [];
+          for (let j = first2; j < all.length && all[j].trim() !== "" && !/^\s*\*\*Why:\*\*/.test(all[j]); j++) para.push(all[j].trim());
+          if (para.length > 0) return parsed([{ line: first2 + 1, text: para.join(" "), rationale: description, used: "body", ...base2 }]);
+        }
+        return parsed([{ line: i + 1, text: description, used: "description", ...base2 }]);
+      }
     }
     return parsed([]);
   }
@@ -6137,7 +6152,7 @@ function joins(parts2) {
   return parts2.slice(1).reduce((names, part) => names.flatMap((n) => [`${n}-${part}`, `${n}.${part}`]), [parts2[0]]);
 }
 function importSilos(config, data, configDir, dryRun, orbit = false, shared) {
-  const report = { dryRun, files: [], danglingLinks: [], skippedFiles: [], refused: [], skippedNotes: 0 };
+  const report = { dryRun, files: [], sources: [], danglingLinks: [], skippedFiles: [], refused: [], skippedNotes: 0 };
   const candidates = [];
   const terms = organisationTerms(config, null);
   const read2 = (path, root2, parse) => {
@@ -6164,10 +6179,10 @@ function importSilos(config, data, configDir, dryRun, orbit = false, shared) {
     const context = checkout === null ? null : resolveContext(checkout, config, dir);
     return context?.tenant != null && context.repository !== null ? { repository: context.repository, tenant: context.tenant } : null;
   };
-  const route = (source, stored, text5, name, dir, home, unbound) => {
+  const route = (source, stored, text5, name, dir, home, unbound, extra = {}) => {
     if (refused(source, refusal(text5))) return;
     const named = namedRepositories(config, text5);
-    const base2 = { statement: text5, rationale: null, anchors: [], status: "proposed", trust: "agent" };
+    const base2 = { statement: text5, rationale: extra.rationale ?? null, anchors: [], status: "proposed", trust: "agent" };
     if (named.size > 1) {
       refused(source, "it names more than one repository");
     } else if (named.size === 1 || home !== null) {
@@ -6177,11 +6192,11 @@ function importSilos(config, data, configDir, dryRun, orbit = false, shared) {
       const own = new Set((config.tenants[tenant] ?? []).flatMap(groups));
       const others = Object.entries(config.tenants).filter(([t]) => t !== tenant).flatMap(([, patterns]) => patterns.flatMap(groups)).filter((o) => !own.has(o));
       if (refused(source, namesOrganisation(text5, others) ? "it also names an owner of another tenant" : null)) return;
-      candidates.push({ ...base2, tenant, scope: "repository", scopeKey: repository, type: "convention", source: stored });
+      candidates.push({ ...base2, tenant, scope: "repository", scopeKey: repository, type: extra.type ?? "convention", source: stored });
     } else {
       if (refused(source, refusal(text5, terms))) return;
       if (refused(source, namesOrganisation(name, terms) ? "its file name names an organisation" : null)) return;
-      candidates.push({ ...base2, tenant: "", scope: "person", scopeKey: "", type: "preference", source: stored });
+      candidates.push({ ...base2, tenant: "", scope: "person", scopeKey: "", type: extra.type ?? "preference", source: stored });
     }
   };
   for (const dir of orbit || shared !== void 0 ? [] : Object.keys(config.configs).sort()) {
@@ -6196,8 +6211,9 @@ function importSilos(config, data, configDir, dryRun, orbit = false, shared) {
         const parsed2 = read2(path, folder, markdown);
         if (parsed2 === null) continue;
         for (const link2 of parsed2.links) if (!existsSync10(join11(folder, link2))) report.danglingLinks.push({ file: path, link: link2 });
-        for (const { line: line2, text: text5 } of parsed2.statements) {
-          route(`${path}:${line2}`, `auto memory ${name}:${line2}`, text5, name, dir, home, "the config it came from is not bound to it");
+        for (const { line: line2, text: text5, type, rationale, used } of parsed2.statements) {
+          if (used) report.sources.push({ path, used });
+          route(`${path}:${line2}`, `auto memory ${name}:${line2}`, text5, name, dir, home, "the config it came from is not bound to it", { type, rationale });
         }
       }
     }

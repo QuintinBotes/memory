@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - `memory_get` and `memory_feedback` on a proposal say it waits for the owner in memory review, and whether it was quarantined, instead of "no item here" (#177, #180).
+- `memory import` takes an auto memory file's body, not a topic-style description, as the statement, and maps frontmatter `type` to an item type; `--dry-run` names which was used (#178, #181).
 
 - Open several selected search hits with one budgeted `memory_get` call (#169).
 

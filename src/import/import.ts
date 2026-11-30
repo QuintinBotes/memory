@@ -21,6 +21,8 @@ import { sharedCandidates, sharedSource } from './shared.ts';
 export interface ImportReport {
   dryRun: boolean;
   files: { path: string; statements: number }[];
+  /** Auto memory topic files: whether the statement came from the description or the body (#181). */
+  sources: { path: string; used: 'description' | 'body' }[];
   danglingLinks: { file: string; link: string }[];
   skippedFiles: { path: string; reason: string }[];
   /** By source and reason only: a reason never repeats the refused text. */
@@ -115,7 +117,7 @@ function joins(parts: string[]): string[] {
 }
 
 export function importSilos(config: Config, data: string, configDir: string, dryRun: boolean, orbit = false, shared?: SharedCheckout): ImportReport {
-  const report: ImportReport = { dryRun, files: [], danglingLinks: [], skippedFiles: [], refused: [], skippedNotes: 0 };
+  const report: ImportReport = { dryRun, files: [], sources: [], danglingLinks: [], skippedFiles: [], refused: [], skippedNotes: 0 };
   const candidates: Candidate[] = [];
   const terms = organisationTerms(config, null);
 
@@ -149,10 +151,10 @@ export function importSilos(config: Config, data: string, configDir: string, dry
    * A model-written statement, agent-trusted, as a proposal: in the tenant of the repository it names, else of `home`, when
    * config `dir` is bound to it; else in the person file when it and its file name name no organisation; else reported.
    */
-  const route = (source: string, stored: string, text: string, name: string, dir: string, home: Home, unbound: string): void => {
+  const route = (source: string, stored: string, text: string, name: string, dir: string, home: Home, unbound: string, extra: { type?: string; rationale?: string } = {}): void => {
     if (refused(source, refusal(text))) return;
     const named = namedRepositories(config, text);
-    const base = { statement: text, rationale: null, anchors: [], status: 'proposed' as const, trust: 'agent' as const };
+    const base = { statement: text, rationale: extra.rationale ?? null, anchors: [], status: 'proposed' as const, trust: 'agent' as const };
     if (named.size > 1) {
       refused(source, 'it names more than one repository');
     } else if (named.size === 1 || home !== null) {
@@ -167,12 +169,12 @@ export function importSilos(config: Config, data: string, configDir: string, dry
         .flatMap(([, patterns]) => patterns.flatMap(groups))
         .filter((o) => !own.has(o));
       if (refused(source, namesOrganisation(text, others) ? 'it also names an owner of another tenant' : null)) return;
-      candidates.push({ ...base, tenant, scope: 'repository', scopeKey: repository, type: 'convention', source: stored });
+      candidates.push({ ...base, tenant, scope: 'repository', scopeKey: repository, type: extra.type ?? 'convention', source: stored });
     } else {
       // A person item follows the owner into every organisation: its source must name none either.
       if (refused(source, refusal(text, terms))) return;
       if (refused(source, namesOrganisation(name, terms) ? 'its file name names an organisation' : null)) return;
-      candidates.push({ ...base, tenant: '', scope: 'person', scopeKey: '', type: 'preference', source: stored });
+      candidates.push({ ...base, tenant: '', scope: 'person', scopeKey: '', type: extra.type ?? 'preference', source: stored });
     }
   };
 
@@ -189,9 +191,10 @@ export function importSilos(config: Config, data: string, configDir: string, dry
         const parsed = read(path, folder, markdown);
         if (parsed === null) continue;
         for (const link of parsed.links) if (!existsSync(join(folder, link))) report.danglingLinks.push({ file: path, link });
-        for (const { line, text } of parsed.statements) {
+        for (const { line, text, type, rationale, used } of parsed.statements) {
+          if (used) report.sources.push({ path, used });
           // Stored without the folder, whose name is another checkout's path: it may name an organisation.
-          route(`${path}:${line}`, `auto memory ${name}:${line}`, text, name, dir, home, 'the config it came from is not bound to it');
+          route(`${path}:${line}`, `auto memory ${name}:${line}`, text, name, dir, home, 'the config it came from is not bound to it', { type, rationale });
         }
       }
     }
