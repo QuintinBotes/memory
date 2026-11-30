@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory_get` and `memory_feedback` on a proposal say it waits for the owner in memory review, and whether it was quarantined, instead of "no item here" (#177, #180).
 - `memory import` takes an auto memory file's body, not a topic-style description, as the statement, and maps frontmatter `type` to an item type; `--dry-run` names which was used (#178, #181).
 - Scope capture taint to external reads before each item's evidence line, and count Bash `gh`, `curl` and `wget` reads (#174).
+- Name the offending tokens in a refused person-scope proposal, never a secret (#175).
+
+- Stop quarantining a command named in a descriptive sentence, and show the matched text with each quarantine rule (#176).
+
+- Quarantine a reworded copy of a quarantined or rejected proposal from the same source, and name the sibling (#179).
 
 - Open several selected search hits with one budgeted `memory_get` call (#169).
 

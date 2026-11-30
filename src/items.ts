@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { authorityViolations } from './authority.ts';
+import { authorityMatches } from './authority.ts';
 import { visibleText } from './codefree.ts';
 import { EXPIRY_DAYS, READS_EXPIRED } from './recall/rank.ts';
 import { recordAudit } from './store/audit.ts';
@@ -62,6 +62,8 @@ export interface NewItem {
   taint?: string;
   /** The repository (`owner/repo`) this was learned in, null when unknown. Absent: a repository item's own, else unknown. */
   originRepository?: string | null;
+  /** The quarantined or rejected proposal this one rewords, found by `addItem`: it is stored quarantined too. */
+  rewords?: string;
 }
 
 /** What the slice and the list show. */
@@ -115,10 +117,11 @@ export const statementKey = (text: string): string =>
  * Orbit's authority rule ids, or null. Such a proposal is kept quarantined:
  * never recalled, and shown to the owner with the flag.
  */
-export function quarantineOf(item: Pick<NewItem, 'statement' | 'status' | 'trust'>): string | null {
+export function quarantineOf(item: Pick<NewItem, 'statement' | 'status' | 'trust' | 'rewords'>): string | null {
   if ((item.trust ?? 'owner') === 'owner' || item.status !== 'proposed') return null;
-  const rules = authorityViolations(item.statement);
-  return rules.length === 0 ? null : rules.join(', ');
+  const flags = authorityMatches(item.statement).map((f) => `${f.id}, matched ${JSON.stringify(f.span)}`);
+  if (item.rewords !== undefined) flags.push(`rewords ${item.rewords}`);
+  return flags.length === 0 ? null : flags.join('; ');
 }
 
 /** One item and its one piece of evidence: by default active with owner trust, as "remember this" makes it. */

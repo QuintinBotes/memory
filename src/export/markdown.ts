@@ -72,7 +72,7 @@ function itemFile(r: ItemRow, evidence: EvidenceRow[], supersededBy: string[]): 
   const lines = [`# ${r.id}`, '', `- type: ${span(r.type)}`, `- scope: ${span(where(r))}`, `- status: ${span(r.status)}`];
   if (r.status_reason !== null) lines.push(`- why: ${span(r.status_reason)}`);
   lines.push(`- trust: ${span(r.origin_trust)}`);
-  if (quarantined) lines.push(`- quarantined: ${span(r.quarantine!)}`);
+  if (quarantined) lines.push(`- quarantined: ${span(r.quarantine!.replace(/, matched "[^"]*"/g, ""))}`);
   lines.push(`- valid from: ${span(r.valid_from)}`);
   if (r.valid_to !== null) lines.push(`- valid to: ${span(r.valid_to)}`);
   if (r.supersedes !== null) lines.push(`- supersedes: ${link(r.supersedes)}`);

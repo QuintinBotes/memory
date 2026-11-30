@@ -85,10 +85,30 @@ function priorDecision(db: DatabaseSync, c: NewItem): Stored | undefined {
   return undefined;
 }
 
+/**
+ * A quarantined or rejected proposal in the same tenant and scope that cites the same source and says much the same
+ * thing: a rewording must not get past the flag its sibling got. A different fact from the same source is not one.
+ */
+function rewordedSibling(db: DatabaseSync, c: NewItem): string | undefined {
+  const rows = db
+    .prepare(
+      `SELECT id, statement FROM items WHERE tenant = ? AND scope = ? AND scope_key = ? AND statement != ''
+         AND (status = 'rejected' OR (status = 'proposed' AND quarantine IS NOT NULL))
+         AND EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.source_ref = ?) ORDER BY created_at, id`,
+    )
+    .all(c.tenant, c.scope, c.scopeKey, c.source) as { id: string; statement: string }[];
+  const mine = words(c.statement);
+  return rows.find((r) => similarity(mine, words(r.statement)) >= CONFLICT)?.id;
+}
+
 /** Adds `c`, consolidating it with what the store holds. `c.status` of `active` is the owner's own "remember this". */
 export function addItem(db: DatabaseSync, c: NewItem): Stored {
   const blocked = priorDecision(db, c);
   if (blocked !== undefined) return blocked;
+  if (c.status === 'proposed' && (c.trust ?? 'owner') !== 'owner') {
+    const rewords = rewordedSibling(db, c);
+    if (rewords !== undefined) c = { ...c, rewords };
+  }
 
   const key = statementKey(c.statement);
   const mine = words(c.statement);
