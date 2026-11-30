@@ -147,10 +147,12 @@ test('taint is scoped per item: an item before an external read is clean, one af
     { type: 'tool_use', id: 't1', name: 'WebFetch', input: { url: 'https://docs.example.com/page', prompt: 'x' } },
     lesson('Late lessons come after the read'),
   ]);
-  const [early, late] = list(s).split('Late lessons').length === 2 ? [list(s).split('Late lessons')[0], list(s).split('Late lessons')[1]] : [];
-  assert.match(early, /Early lessons/);
-  assert.doesNotMatch(early, /tainted/);
-  assert.match(late, /tainted: [^\n]*web:docs\.example\.com/);
+  // The list order of same-second items is unspecified: slice each entry from its statement to the next one.
+  const out = list(s);
+  const [a, b] = [out.indexOf('Early lessons'), out.indexOf('Late lessons')];
+  const entry = (from, to) => out.slice(from, to > from ? to : undefined);
+  assert.doesNotMatch(entry(a, b), /tainted/);
+  assert.match(entry(b, a), /tainted: [^\n]*web:docs\.example\.com/);
 });
 
 test('a Bash gh read taints a later item as bash:gh; curl names its host', () => {
