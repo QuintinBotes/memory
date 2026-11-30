@@ -113,22 +113,31 @@ const summarise = (data: string, record: Record<string, unknown>): void => {
 /**
  * FR-006 of #22: the external content a session read, from the tool calls its transcript records: web pages and
  * searches, and the tools of any MCP server but memory's own. Named by host or server, sorted, at most three.
- * shortcut: a tool result from inside the tenant (a self-hosted tracker's MCP server) and a page read through a shell
- * command (curl, gh) are not told apart or seen; revisit when Claude Code marks tool results by origin.
+ * shortcut: a tool result from inside the tenant (a self-hosted tracker's MCP server) is not told apart from an external one; revisit when Claude Code marks tool results by origin.
  */
-export function externalSources(file: string): string[] {
+export function externalSources(file: string, before = Infinity): string[] {
   const found = new Set<string>();
   const label = (s: string): string => s.replace(/[^A-Za-z0-9._:-]/g, '_').slice(0, 60);
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
+  for (const [i, line] of readFileSync(file, 'utf8').split('\n').entries()) {
+    if (i + 1 >= before) break; // only reads on an earlier line can have shaped a later item
     try {
       const o = JSON.parse(line) as { message?: { content?: unknown }; payload?: { type?: unknown } };
       // shortcut: of a Codex log only its web search is seen, not its MCP tool calls; revisit with a fixture of those.
       if (o.payload?.type === 'web_search_call') found.add('web:search');
       const content = o.message?.content;
       if (!Array.isArray(content)) continue;
-      for (const b of content as { type?: string; name?: string; input?: { url?: unknown } }[]) {
+      for (const b of content as { type?: string; name?: string; input?: { url?: unknown; command?: unknown } }[]) {
         if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue;
-        if (b.name === 'WebFetch' || b.name === 'WebSearch') {
+        if (b.name === 'Bash' && typeof b.input?.command === 'string') {
+          const cmd = b.input.command;
+          if (/\bgh\s+(?:(?:issue|pr|release)\s+(?:view|list|diff|checks)|api)\b/.test(cmd)) found.add('bash:gh');
+          const url = /\b(?:curl|wget)\b[^\n|;&]*?(https?:\/\/[^\s'"|;&]+)/.exec(cmd)?.[1];
+          try {
+            if (url !== undefined) found.add(`web:${label(new URL(url).hostname)}`);
+          } catch {
+            // A url that does not parse names no host.
+          }
+        } else if (b.name === 'WebFetch' || b.name === 'WebSearch') {
           let host = 'search';
           try {
             if (typeof b.input?.url === 'string') host = new URL(b.input.url).hostname;
@@ -240,7 +249,7 @@ export function keepCandidates(
   db: DatabaseSync,
   context: { tenant: string; repository: string },
   candidates: Candidate[],
-  from: { session: string; agent: string; source: string; taint: string[]; locate?: (candidate: Candidate, id: string) => void },
+  from: { session: string; agent: string; source: string; taint: string[] | ((evidence: string) => string[]); locate?: (candidate: Candidate, id: string) => void },
 ): { saved: number; merged: number; queued: number } {
   let saved = 0;
   let merged = 0;
@@ -249,6 +258,7 @@ export function keepCandidates(
     const statement = c.statement.replace(/\s+/g, ' ').trim();
     if (refusal(statement) !== null) continue;
     const evidence = `Evidence: ${c.evidence.replace(/\s+/g, ' ').trim()}`.slice(0, 200);
+    const taint = typeof from.taint === 'function' ? from.taint(c.evidence) : from.taint;
     const item = {
       tenant: context.tenant,
       scope: 'repository' as const,
@@ -260,7 +270,7 @@ export function keepCandidates(
       anchors: [],
       source: from.source,
       trust: 'agent' as const,
-      ...(from.taint.length === 0 ? {} : { taint: from.taint.join(';') }),
+      ...(taint.length === 0 ? {} : { taint: taint.join(';') }),
     };
     const status = quarantineOf({ ...item, status: 'proposed' }) === null ? ('active' as const) : ('proposed' as const);
     const stored = addItem(db, { ...item, status });
@@ -323,7 +333,7 @@ async function captureLocked(
   try {
     const source = `capture:${agent}:${session}:${basename(path)}`;
     const sent = new Set(text.split('\n').map(line => line.split(' ')[0]));
-    kept = inTransaction(db, () => keepCandidates(db, context, candidates, { session, agent, source, taint, locate(candidate, id) {
+    kept = inTransaction(db, () => keepCandidates(db, context, candidates, { session, agent, source, taint: (evidence) => (/^L[1-9]\d*$/.test(evidence) ? externalSources(path, Number(evidence.slice(1))) : taint), locate(candidate, id) {
       if (!covers(config, 'captureEvidence') || !/^L[1-9]\d*$/.test(candidate.evidence) || !sent.has(candidate.evidence)) return;
       const line = Number(candidate.evidence.slice(1));
       const first = Math.max(1, line - 1);

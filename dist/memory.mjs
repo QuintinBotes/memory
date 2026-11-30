@@ -3565,10 +3565,11 @@ var summarise = (data, record) => {
   appendFileSync3(join7(data, "logs", "capture.jsonl"), `${JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), ...record })}
 `, { mode: 384 });
 };
-function externalSources(file) {
+function externalSources(file, before = Infinity) {
   const found = /* @__PURE__ */ new Set();
   const label = (s) => s.replace(/[^A-Za-z0-9._:-]/g, "_").slice(0, 60);
-  for (const line2 of readFileSync9(file, "utf8").split("\n")) {
+  for (const [i, line2] of readFileSync9(file, "utf8").split("\n").entries()) {
+    if (i + 1 >= before) break;
     try {
       const o = JSON.parse(line2);
       if (o.payload?.type === "web_search_call") found.add("web:search");
@@ -3576,7 +3577,15 @@ function externalSources(file) {
       if (!Array.isArray(content)) continue;
       for (const b of content) {
         if (b?.type !== "tool_use" || typeof b.name !== "string") continue;
-        if (b.name === "WebFetch" || b.name === "WebSearch") {
+        if (b.name === "Bash" && typeof b.input?.command === "string") {
+          const cmd = b.input.command;
+          if (/\bgh\s+(?:(?:issue|pr|release)\s+(?:view|list|diff|checks)|api)\b/.test(cmd)) found.add("bash:gh");
+          const url = /\b(?:curl|wget)\b[^\n|;&]*?(https?:\/\/[^\s'"|;&]+)/.exec(cmd)?.[1];
+          try {
+            if (url !== void 0) found.add(`web:${label(new URL(url).hostname)}`);
+          } catch {
+          }
+        } else if (b.name === "WebFetch" || b.name === "WebSearch") {
           let host = "search";
           try {
             if (typeof b.input?.url === "string") host = new URL(b.input.url).hostname;
@@ -3668,6 +3677,7 @@ function keepCandidates(db, context, candidates, from2) {
     const statement = c.statement.replace(/\s+/g, " ").trim();
     if (refusal(statement) !== null) continue;
     const evidence = `Evidence: ${c.evidence.replace(/\s+/g, " ").trim()}`.slice(0, 200);
+    const taint = typeof from2.taint === "function" ? from2.taint(c.evidence) : from2.taint;
     const item = {
       tenant: context.tenant,
       scope: "repository",
@@ -3679,7 +3689,7 @@ function keepCandidates(db, context, candidates, from2) {
       anchors: [],
       source: from2.source,
       trust: "agent",
-      ...from2.taint.length === 0 ? {} : { taint: from2.taint.join(";") }
+      ...taint.length === 0 ? {} : { taint: taint.join(";") }
     };
     const status = quarantineOf({ ...item, status: "proposed" }) === null ? "active" : "proposed";
     const stored = addItem(db, { ...item, status });
@@ -3729,7 +3739,7 @@ async function captureLocked(data, config, context, path, session, input2) {
   try {
     const source = `capture:${agent}:${session}:${basename3(path)}`;
     const sent = new Set(text5.split("\n").map((line2) => line2.split(" ")[0]));
-    kept = inTransaction(db, () => keepCandidates(db, context, candidates, { session, agent, source, taint, locate(candidate, id) {
+    kept = inTransaction(db, () => keepCandidates(db, context, candidates, { session, agent, source, taint: (evidence) => /^L[1-9]\d*$/.test(evidence) ? externalSources(path, Number(evidence.slice(1))) : taint, locate(candidate, id) {
       if (!covers(config, "captureEvidence") || !/^L[1-9]\d*$/.test(candidate.evidence) || !sent.has(candidate.evidence)) return;
       const line2 = Number(candidate.evidence.slice(1));
       const first2 = Math.max(1, line2 - 1);
