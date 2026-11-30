@@ -711,8 +711,8 @@ test('#143 SC3 DO NOT INDEX THIS CHAT from the owner makes no model call at Stop
 
 test('#143 SC4 skipTainted skips a session that called WebFetch; off, it is kept and labelled tainted', () => {
   const records = [
-    cc('user', `LESSON: ${LESSON}`),
     cc('assistant', [{ type: 'tool_use', id: 't1', name: 'WebFetch', input: { url: 'https://example.org/x' } }]),
+    cc('user', `LESSON: ${LESSON}`),
   ];
   const s = setup();
   fakeModel(s, { skipTainted: true });
