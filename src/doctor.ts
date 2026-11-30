@@ -58,9 +58,14 @@ function versionCheck(configDir: string): Check {
   const installed = key === undefined ? undefined : plugins[key]?.[0]?.version;
   if (key === undefined || installed === undefined) return off('version', `running ${running}; not installed from a marketplace in this Claude Code config`);
   const market = key.slice('memory@'.length);
-  // shortcut: reads the marketplace's root plugin.json, where this repository's own marketplace keeps it.
-  const held = (readJson(join(configDir, 'plugins', 'marketplaces', market, '.claude-plugin', 'plugin.json')) as { version?: unknown } | undefined)?.version;
-  if (typeof held !== 'string') return fail('version', `installed ${installed}; the ${market} marketplace checkout was not found`, `/plugin marketplace update ${market}`);
+  // A catalog marketplace names memory in marketplace.json: its pinned version, else plugin.json at a relative source (#182, #183).
+  const dir = join(configDir, 'plugins', 'marketplaces', market);
+  const entry = (readJson(join(dir, '.claude-plugin', 'marketplace.json')) as { plugins?: { name?: unknown; version?: unknown; source?: unknown }[] } | undefined)?.plugins?.find((p) => p.name === 'memory');
+  const held = entry?.version ?? (readJson(join(dir, typeof entry?.source === 'string' ? entry.source : '.', '.claude-plugin', 'plugin.json')) as { version?: unknown } | undefined)?.version;
+  if (typeof held !== 'string') {
+    if (entry !== undefined) return off('version', `installed ${installed}; the ${market} marketplace does not pin a version; running ${running}`);
+    return fail('version', `installed ${installed}; the ${market} marketplace checkout was not found`, `/plugin marketplace update ${market}`);
+  }
   if (held !== installed) return fail('version', `installed ${installed}, the ${market} marketplace holds ${held}`, `/plugin update ${key}`);
   return ok('version', `installed ${installed}, as the ${market} marketplace holds; running ${running}`);
 }

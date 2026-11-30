@@ -145,3 +145,27 @@ test('SC8: doctor changes no file, opens only the tenant bound here and the pers
   }
   for (const text of [statement, 'staging soak', 'short commit titles']) assert.ok(!r.stdout.includes(text) && !r.stderr.includes(text));
 });
+
+test('#182 #183 a catalog marketplace with no pinned version reads off, a pinned newer version fails naming both, and the own marketplace is unchanged', () => {
+  const s = setup();
+  const plugins = join(s.configA, 'plugins');
+  const market = (name, files) => {
+    for (const [path, body] of Object.entries(files)) {
+      mkdirSync(join(plugins, 'marketplaces', name, path, '..'), { recursive: true });
+      writeFileSync(join(plugins, 'marketplaces', name, path), JSON.stringify(body));
+    }
+  };
+  const install = (name) => {
+    mkdirSync(plugins, { recursive: true });
+    writeFileSync(join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: { [`memory@${name}`]: [{ version: '0.10.0' }] } }));
+  };
+  market('catalog', { '.claude-plugin/marketplace.json': { plugins: [{ name: 'memory', source: { source: 'github', repo: 'acme/memory' } }] } });
+  market('pinned', { '.claude-plugin/marketplace.json': { plugins: [{ name: 'memory', version: '0.11.0', source: { source: 'github', repo: 'acme/memory' } }] } });
+  market('own', { '.claude-plugin/plugin.json': { version: '0.10.0' } });
+  install('catalog');
+  assert.match(line(doctor(s, s.acmeApi).stdout, 'version'), /^off .*installed 0\.10\.0; the catalog marketplace does not pin a version/);
+  install('pinned');
+  assert.match(line(doctor(s, s.acmeApi).stdout, 'version'), /^fail .*installed 0\.10\.0, the pinned marketplace holds 0\.11\.0/);
+  install('own');
+  assert.match(line(doctor(s, s.acmeApi).stdout, 'version'), /^ok .*installed 0\.10\.0, as the own marketplace holds/);
+});
