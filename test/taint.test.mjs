@@ -139,3 +139,28 @@ test('a store written before taint opens, migrates, and records taint', () => {
   assert.equal(after.prepare('SELECT count(*) AS n FROM evidence WHERE taint IS NOT NULL').get().n, 1);
   after.close();
 });
+
+test('taint is scoped per item: an item before an external read is clean, one after it is tainted', () => {
+  const s = setup();
+  capture(s, [
+    lesson('Early lessons come before any read'),
+    { type: 'tool_use', id: 't1', name: 'WebFetch', input: { url: 'https://docs.example.com/page', prompt: 'x' } },
+    lesson('Late lessons come after the read'),
+  ]);
+  // The list order of same-second items is unspecified: slice each entry from its statement to the next one.
+  const out = list(s);
+  const [a, b] = [out.indexOf('Early lessons'), out.indexOf('Late lessons')];
+  const entry = (from, to) => out.slice(from, to > from ? to : undefined);
+  assert.doesNotMatch(entry(a, b), /tainted/);
+  assert.match(entry(b, a), /tainted: [^\n]*web:docs\.example\.com/);
+});
+
+test('a Bash gh read taints a later item as bash:gh; curl names its host', () => {
+  const bash = (command) => ({ type: 'tool_use', id: 't1', name: 'Bash', input: { command } });
+  const a = setup();
+  capture(a, [bash('gh issue view 3'), lesson('Issue three says to seed the sandbox first')]);
+  assert.match(list(a), /tainted: [^\n]*bash:gh/);
+  const b = setup();
+  capture(b, [bash('curl -s https://example.com/x | head'), lesson('The example page says to seed the sandbox first')]);
+  assert.match(list(b), /tainted: [^\n]*web:example\.com/);
+});
