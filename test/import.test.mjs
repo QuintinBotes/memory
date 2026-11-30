@@ -656,3 +656,24 @@ test('#144 SC9 with no Codex memories folder the import report is byte-identical
   assert.equal(b.stdout, a.stdout);
   assert.equal(b.stderr, a.stderr);
 });
+
+test('#178 #181 a topic description imports the body\'s first paragraph, keeps the description as rationale, and maps the type', () => {
+  const s = silos();
+  const file = (name, description, type, body) => write(join(s.memA, name), `---\nname: x\ndescription: ${description}\ntype: ${type}\n---\n\n${body}\n`);
+  file('topic.md', 'How acme/api issues are worked: PRs to next, one run at a time', 'feedback', 'Open acme/api pull requests against next and merge only when green.\nOne run at a time.\n\n**Why:** fewer conflicts.');
+  file('fact.md', 'Deploys of acme/api are paused on Fridays', 'project', 'Some body that is not imported.');
+  file('who.md', 'Where is the pager rota for acme/api?', 'user', 'The pager rota for acme/api lives in the wiki.');
+  const dry = importSilos(s, '--dry-run');
+  const used = Object.fromEntries(dry.sources.map((u) => [u.path.split('/').pop(), u.used]));
+  assert.equal(used['topic.md'], 'body');
+  assert.equal(used['fact.md'], 'description');
+  assert.equal(used['release.md'], 'description');
+  importSilos(s);
+  const acme = items(s.data, 'tenants/acme.sqlite');
+  const topicItem = byStatement(acme, 'Open acme/api pull requests against next and merge only when green. One run at a time.');
+  assert.equal(topicItem.rationale, 'How acme/api issues are worked: PRs to next, one run at a time');
+  assert.equal(topicItem.type, 'convention');
+  assert.equal(byStatement(acme, 'Deploys of acme/api are paused on Fridays').type, 'decision');
+  assert.equal(byStatement(acme, 'The pager rota for acme/api lives in the wiki.').type, 'preference');
+  assert.equal(byStatement(acme, 'Releases of acme/api are cut from the main branch only').type, 'convention', 'no frontmatter type keeps the default');
+});

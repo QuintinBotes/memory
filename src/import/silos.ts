@@ -16,6 +16,9 @@ export interface Statement {
   at?: string;
   /** Codex's MEMORY.md: the working directory its task group applies to. */
   cwd?: string;
+  /** Auto memory: the description kept as rationale, and which part of the file the statement came from. */
+  rationale?: string;
+  used?: 'description' | 'body';
 }
 
 export interface Parsed {
@@ -45,18 +48,36 @@ const lines = (text: string): string[] => text.split(/\r?\n/);
 
 /**
  * A Markdown silo. A file with frontmatter (an auto memory topic file) holds
- * one statement, its `description`; the body is detail the model wrote. Any
+ * one statement, its `description`, unless that reads as a topic (#178, #181):
+ * then the body's first paragraph is the statement. Any
  * other file (an auto memory index, a review-standards file) holds its list
  * items, except an item that is a link to another file, which is a pointer.
  */
+// Frontmatter `type` to the closest item type.
+const TYPE_OF: Record<string, string> = { user: 'preference', feedback: 'convention', project: 'decision', reference: 'precedent' };
+const TOPIC = /^(?:how|where|what|when|why|which)\b|\?$/i;
+
 export function markdown(text: string): Parsed {
   const all = lines(text);
   if (all[0]?.trim() === '---') {
     const end = all.findIndex((l, i) => i > 0 && l.trim() === '---');
+    const raw = all.slice(1, Math.max(end, 1)).map((l) => /^type:\s*(\S+)\s*$/.exec(l)?.[1]).find(Boolean) ?? '';
+    const mapped = TYPE_OF[raw.replace(/^["']|["']$/g, '')];
+    const base = mapped ? { type: mapped } : {};
     for (let i = 1; i < end; i++) {
       const m = /^description:\s*(.*?)\s*$/.exec(all[i]!);
       // A folded or literal block (> or |) is not one line; it is not read.
-      if (m && m[1] !== '' && !/^[>|]/.test(m[1]!)) return parsed([{ line: i + 1, text: unquote(m[1]!) }]);
+      if (m && m[1] !== '' && !/^[>|]/.test(m[1]!)) {
+        const description = unquote(m[1]!);
+        if (TOPIC.test(description.trim())) {
+          let first = end + 1;
+          while (first < all.length && (all[first]!.trim() === '' || /^#/.test(all[first]!))) first++;
+          const para: string[] = [];
+          for (let j = first; j < all.length && all[j]!.trim() !== '' && !/^\s*\*\*Why:\*\*/.test(all[j]!); j++) para.push(all[j]!.trim());
+          if (para.length > 0) return parsed([{ line: first + 1, text: para.join(' '), rationale: description, used: 'body', ...base }]);
+        }
+        return parsed([{ line: i + 1, text: description, used: 'description', ...base }]);
+      }
     }
     return parsed([]);
   }
