@@ -42,16 +42,21 @@ const DOTTED_VOCABULARY = new Set(['node.js', 'next.js', 'nuxt.js', 'vue.js', 'e
 const FILE_EXTENSIONS =
   'ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|fs|php|scala|clj|ex|exs|erl|hs|lua|dart|r|m|mm|json|jsonc|ya?ml|toml|ini|cfg|conf|env|lock|sql|sh|bash|zsh|ps1|bat|md|mdx|rst|txt|css|scss|sass|less|html?|vue|svelte|astro|xml|gradle|proto|graphql|gql|tf|hcl|dockerfile|csv|ipynb';
 
-const CHECKS: { reason: string; test: (text: string) => boolean }[] = [
-  { reason: 'code fence or inline code', test: (t) => /```|~~~|`[^`\n]+`/.test(t) },
-  { reason: 'path-like token', test: (t) => /(?:^|[\s("'])(?:\.{1,2}\/|~\/|\/[\w.-]+\/)/.test(t) || /\b[\w.-]+(?:\/[\w.*-]+){2,}/.test(t) || /\b[\w-]+\/[\w-]+\.\w{1,6}\b/.test(t) || /\*\*\/|\/\*\*/.test(t) || /\b[A-Za-z]:\\/.test(t) },
-  { reason: 'file name', test: (t) => new RegExp(String.raw`(?:^|[^\w.])[\w-]+\.(?:${FILE_EXTENSIONS})\b`, 'i').test(t) && !onlyVocabularyDots(t) },
+// Each check returns the token that tripped it, or null.
+const hit = (re: RegExp, t: string): string | null => re.exec(t)?.[0].trim() ?? null;
+const CHECKS: { reason: string; find: (text: string) => string | null }[] = [
+  { reason: 'code fence or inline code', find: (t) => hit(/```|~~~|`[^`\n]+`/, t) },
+  {
+    reason: 'path-like token',
+    find: (t) => [/(?:^|[\s("'])(?:\.{1,2}\/|~\/|\/[\w.-]+\/)\S*/, /\b[\w.-]+(?:\/[\w.*-]+){2,}/, /\b[\w-]+\/[\w-]+\.\w{1,6}\b/, /\*\*\/|\/\*\*/, /\b[A-Za-z]:\\\S*/].map((re) => hit(re, t)).find((x) => x !== null) ?? null,
+  },
+  { reason: 'file name', find: (t) => (onlyVocabularyDots(t) ? null : hit(new RegExp(String.raw`(?:^|[^\w.])[\w-]+\.(?:${FILE_EXTENSIONS})\b`, 'i'), t)) },
   // Prose uses "test (unit)" and "test(s)"; code uses "run()" and "fn(a, b)".
-  { reason: 'call or member syntax', test: (t) => /\b[A-Za-z_$][\w$]*\((?:\s*|[\w$]+(?:,\s*[\w$]+)+)\)/.test(t) || /::|=>|\$\{/.test(t) },
-  { reason: 'dotted identifier', test: (t) => hasDottedIdentifier(t) },
-  { reason: 'camelCase or PascalCase identifier', test: (t) => hasCasedIdentifier(t) },
-  { reason: 'snake_case or SCREAMING_CASE identifier', test: (t) => /\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b/.test(t) },
-  { reason: 'hash or long hex value', test: (t) => /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{12,}\b/i.test(t) },
+  { reason: 'call or member syntax', find: (t) => hit(/\b[A-Za-z_$][\w$]*\((?:\s*|[\w$]+(?:,\s*[\w$]+)+)\)/, t) ?? hit(/::|=>|\$\{/, t) },
+  { reason: 'dotted identifier', find: (t) => dottedIdentifier(t) },
+  { reason: 'camelCase or PascalCase identifier', find: (t) => casedIdentifier(t) },
+  { reason: 'snake_case or SCREAMING_CASE identifier', find: (t) => hit(/\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b/, t) },
+  { reason: 'hash or long hex value', find: (t) => hit(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{12,}\b/i, t) },
 ];
 
 function onlyVocabularyDots(text: string): boolean {
@@ -63,7 +68,7 @@ function onlyVocabularyDots(text: string): boolean {
   return true;
 }
 
-function hasDottedIdentifier(text: string): boolean {
+function dottedIdentifier(text: string): string | null {
   for (const m of text.matchAll(/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\b/g)) {
     const token = m[1]!;
     if (DOTTED_VOCABULARY.has(token.toLowerCase())) continue;
@@ -71,22 +76,22 @@ function hasDottedIdentifier(text: string): boolean {
     // "e.g" and sentence joins like "end.Then" without a space are not identifiers.
     if (parts.every((p) => p.length <= 1)) continue;
     if (parts.length === 2 && /^[A-Z]/.test(parts[1]!) && /^[a-z]+$/.test(parts[0]!) && parts[0]!.length > 3) continue;
-    return true;
+    return token;
   }
-  return false;
+  return null;
 }
 
-function hasCasedIdentifier(text: string): boolean {
+function casedIdentifier(text: string): string | null {
   for (const m of text.matchAll(/\b[A-Za-z][A-Za-z0-9]*\b/g)) {
     const w = m[0];
     if (VOCABULARY.has(w.toLowerCase())) continue;
     // camelCase: lower then an upper later (getUser, userId).
-    if (/^[a-z]+[A-Z]/.test(w)) return true;
+    if (/^[a-z]+[A-Z]/.test(w)) return w;
     // PascalCase with an internal hump after a lowercase run (UserService), but not
     // acronyms (HTTP, API) or acronym-led words (HTTPS, JSONs).
-    if (/^[A-Z][a-z0-9]+[A-Z]/.test(w)) return true;
+    if (/^[A-Z][a-z0-9]+[A-Z]/.test(w)) return w;
   }
-  return false;
+  return null;
 }
 
 /**
@@ -97,10 +102,18 @@ function hasCasedIdentifier(text: string): boolean {
  */
 export function codeFreeViolations(text: string, repoTerms: readonly string[] = []): string[] {
   const visible = visibleText(text);
-  const reasons: string[] = [];
-  for (const check of CHECKS) if (check.test(visible)) reasons.push(check.reason);
+  const reasons = codeFreeTokens(visible).map((f) => f.reason);
   if (mentionsRepoTerm(visible, repoTerms)) reasons.push('repository identifier');
   return reasons;
+}
+
+/** Each failed check with the token that failed it, for a caller that names what to remove. */
+export function codeFreeTokens(text: string): { reason: string; token: string }[] {
+  const visible = visibleText(text);
+  return CHECKS.flatMap((c) => {
+    const token = c.find(visible);
+    return token === null ? [] : [{ reason: c.reason, token }];
+  });
 }
 
 /** Whether any repository term appears in `text` as a whole word (case-insensitive, on the visible text). */

@@ -392,12 +392,14 @@ function propose(args: Args, data: string, config: Config, context: Context, cwd
     if (stored.kind === 'known') return `not proposed: memory already holds this statement as ${stored.id}`;
     if (stored.kind === 'merged') return `merged into ${stored.id} as ${origin} evidence; it is not a new proposal, and only the owner's evidence raises support`;
     const id = stored.id;
-    const flag = quarantineOf(candidate);
+    const flag = (db.prepare('SELECT quarantine FROM items WHERE id = ?').get(id) as { quarantine: string | null }).quarantine;
+    const instruction = quarantineOf(candidate);
+    const rewords = /rewords (m-[0-9a-f]+)/.exec(flag ?? '')?.[1];
     recordAudit(db, 'proposal_received', { type: 'item', id }, { origin, ...(flag === null ? {} : { quarantined: flag }) });
     const where = `${scope}${scopeKey === '' ? '' : ` ${scopeKey}`}, trust ${origin}`;
     return flag === null
       ? `proposed ${id} (${where})${stored.kind === 'inserted' && stored.supersedes !== undefined ? `, as a supersession of ${stored.supersedes}` : ''}; it waits for the owner in memory review and is not active until approved`
-      : `proposed ${id} (${where}), quarantined: it reads as an instruction (${flag}), so it is never searched; the owner sees the flag in memory review`;
+      : `proposed ${id} (${where}), quarantined: ${[instruction === null ? '' : `it reads as an instruction (${instruction})`, rewords === undefined ? '' : `it rewords ${rewords}, a quarantined or rejected proposal from the same source`].filter(Boolean).join(' and ')}, so it is never searched; the owner sees the flag in memory review`;
   } finally {
     db.close();
   }

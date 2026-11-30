@@ -1,5 +1,5 @@
 import { redact } from './redact/redact.ts';
-import { codeFreeViolations, visibleText } from './codefree.ts';
+import { codeFreeTokens, visibleText } from './codefree.ts';
 
 /** Exit 1: refused, nothing was written. Exit 2: the command cannot run as given. */
 export class Refusal extends Error {
@@ -26,17 +26,20 @@ export const CHAT_TEMPLATE = /<\|im_start\|>[^]*<\|im_end\|>|\[INST\][^]*\[\/INS
 export const WEBHOOK = /hooks\.slack\.com\/(?:services|workflows|triggers)\/\S*|discord(?:app)?\.com\/api\/webhooks\/\S*/i;
 
 /** Whether `text` names one of `terms` of two or more characters, as a whole word. */
-export function namesOrganisation(text: string, terms: readonly string[]): boolean {
+export const namesOrganisation = (text: string, terms: readonly string[]): boolean => namedOrganisation(text, terms) !== undefined;
+
+/** The first of `terms` the text names as a whole word, as configured. */
+function namedOrganisation(text: string, terms: readonly string[]): string | undefined {
   const visible = visibleText(text);
-  return terms.some(
+  return terms.find(
     (t) => t.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}_])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu').test(visible),
   );
 }
 
 /**
- * Why `text` must not be stored, or null when it may be. Reasons name the kind
- * of data only, never the matched text, so a refusal can be printed and logged
- * without repeating what it refused.
+ * Why `text` must not be stored, or null when it may be. A secret, key, webhook, email or handle is named by kind
+ * only, never quoted, so a refusal can be logged without repeating it; the organisation check quotes the caller's own
+ * tokens so one retry can fix them.
  *
  * `owner` is true for text the owner typed (`remember`): it is refused a control token only as a full chat-template
  * sequence, and a leading role prefix is allowed. Every other source gets the strict check.
@@ -72,12 +75,13 @@ export function refusal(text: string, organisationTerms?: readonly string[], own
     // Terms are matched here rather than by the copied check, which skips names
     // shorter than three characters; a repository named "ui" is still a name.
     // shortcut: one-character names are not matched, as they would refuse most text.
-    const reasons = codeFreeViolations(text);
-    if (namesOrganisation(text, organisationTerms)) reasons.push('an organisation or repository name');
+    const quote = (token: string): string => `"${token.length > 40 ? `${token.slice(0, 40)}...` : token}"`;
+    const reasons = codeFreeTokens(text).map((f) => `${f.reason}: ${quote(f.token)}`);
+    const named = namedOrganisation(text, organisationTerms);
+    if (named !== undefined) reasons.push(`an organisation or repository name: ${quote(named)}`);
     // An owner/repo of an organisation memory has no tenant for is still a name. Refusing "and/or" is the safe direction.
-    if (/(?<![\p{L}\p{N}_./-])[\p{L}\p{N}][\p{L}\p{N}-]*\/[\p{L}\p{N}._-]*[\p{L}\p{N}_-]/u.test(visibleText(text))) {
-      reasons.push('a name shaped like owner/repo');
-    }
+    const shaped = /(?<![\p{L}\p{N}_./-])[\p{L}\p{N}][\p{L}\p{N}-]*\/[\p{L}\p{N}._-]*[\p{L}\p{N}_-]/u.exec(visibleText(text));
+    if (shaped !== null) reasons.push(`a name shaped like owner/repo: ${quote(shaped[0])}`);
     if (reasons.length > 0) return `a person or global item must be organisation-free, and this has: ${reasons.join(', ')}`;
   }
   return null;

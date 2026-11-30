@@ -717,16 +717,20 @@ var VOCABULARY = new Set(
 );
 var DOTTED_VOCABULARY = /* @__PURE__ */ new Set(["node.js", "next.js", "nuxt.js", "vue.js", "express.js", "nest.js", "react.js", "ember.js", "d3.js", "three.js", "chart.js", "socket.io", "e.g", "i.e", "etc", "vs"]);
 var FILE_EXTENSIONS = "ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|fs|php|scala|clj|ex|exs|erl|hs|lua|dart|r|m|mm|json|jsonc|ya?ml|toml|ini|cfg|conf|env|lock|sql|sh|bash|zsh|ps1|bat|md|mdx|rst|txt|css|scss|sass|less|html?|vue|svelte|astro|xml|gradle|proto|graphql|gql|tf|hcl|dockerfile|csv|ipynb";
+var hit = (re, t) => re.exec(t)?.[0].trim() ?? null;
 var CHECKS = [
-  { reason: "code fence or inline code", test: (t) => /```|~~~|`[^`\n]+`/.test(t) },
-  { reason: "path-like token", test: (t) => /(?:^|[\s("'])(?:\.{1,2}\/|~\/|\/[\w.-]+\/)/.test(t) || /\b[\w.-]+(?:\/[\w.*-]+){2,}/.test(t) || /\b[\w-]+\/[\w-]+\.\w{1,6}\b/.test(t) || /\*\*\/|\/\*\*/.test(t) || /\b[A-Za-z]:\\/.test(t) },
-  { reason: "file name", test: (t) => new RegExp(String.raw`(?:^|[^\w.])[\w-]+\.(?:${FILE_EXTENSIONS})\b`, "i").test(t) && !onlyVocabularyDots(t) },
+  { reason: "code fence or inline code", find: (t) => hit(/```|~~~|`[^`\n]+`/, t) },
+  {
+    reason: "path-like token",
+    find: (t) => [/(?:^|[\s("'])(?:\.{1,2}\/|~\/|\/[\w.-]+\/)\S*/, /\b[\w.-]+(?:\/[\w.*-]+){2,}/, /\b[\w-]+\/[\w-]+\.\w{1,6}\b/, /\*\*\/|\/\*\*/, /\b[A-Za-z]:\\\S*/].map((re) => hit(re, t)).find((x) => x !== null) ?? null
+  },
+  { reason: "file name", find: (t) => onlyVocabularyDots(t) ? null : hit(new RegExp(String.raw`(?:^|[^\w.])[\w-]+\.(?:${FILE_EXTENSIONS})\b`, "i"), t) },
   // Prose uses "test (unit)" and "test(s)"; code uses "run()" and "fn(a, b)".
-  { reason: "call or member syntax", test: (t) => /\b[A-Za-z_$][\w$]*\((?:\s*|[\w$]+(?:,\s*[\w$]+)+)\)/.test(t) || /::|=>|\$\{/.test(t) },
-  { reason: "dotted identifier", test: (t) => hasDottedIdentifier(t) },
-  { reason: "camelCase or PascalCase identifier", test: (t) => hasCasedIdentifier(t) },
-  { reason: "snake_case or SCREAMING_CASE identifier", test: (t) => /\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b/.test(t) },
-  { reason: "hash or long hex value", test: (t) => /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{12,}\b/i.test(t) }
+  { reason: "call or member syntax", find: (t) => hit(/\b[A-Za-z_$][\w$]*\((?:\s*|[\w$]+(?:,\s*[\w$]+)+)\)/, t) ?? hit(/::|=>|\$\{/, t) },
+  { reason: "dotted identifier", find: (t) => dottedIdentifier(t) },
+  { reason: "camelCase or PascalCase identifier", find: (t) => casedIdentifier(t) },
+  { reason: "snake_case or SCREAMING_CASE identifier", find: (t) => hit(/\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b/, t) },
+  { reason: "hash or long hex value", find: (t) => hit(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{12,}\b/i, t) }
 ];
 function onlyVocabularyDots(text5) {
   const re = new RegExp(String.raw`(?:^|[^\w.])([\w-]+\.(?:${FILE_EXTENSIONS}))\b`, "gi");
@@ -735,42 +739,32 @@ function onlyVocabularyDots(text5) {
   }
   return true;
 }
-function hasDottedIdentifier(text5) {
+function dottedIdentifier(text5) {
   for (const m of text5.matchAll(/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\b/g)) {
     const token2 = m[1];
     if (DOTTED_VOCABULARY.has(token2.toLowerCase())) continue;
     const parts2 = token2.split(".");
     if (parts2.every((p) => p.length <= 1)) continue;
     if (parts2.length === 2 && /^[A-Z]/.test(parts2[1]) && /^[a-z]+$/.test(parts2[0]) && parts2[0].length > 3) continue;
-    return true;
+    return token2;
   }
-  return false;
+  return null;
 }
-function hasCasedIdentifier(text5) {
+function casedIdentifier(text5) {
   for (const m of text5.matchAll(/\b[A-Za-z][A-Za-z0-9]*\b/g)) {
     const w = m[0];
     if (VOCABULARY.has(w.toLowerCase())) continue;
-    if (/^[a-z]+[A-Z]/.test(w)) return true;
-    if (/^[A-Z][a-z0-9]+[A-Z]/.test(w)) return true;
+    if (/^[a-z]+[A-Z]/.test(w)) return w;
+    if (/^[A-Z][a-z0-9]+[A-Z]/.test(w)) return w;
   }
-  return false;
+  return null;
 }
-function codeFreeViolations(text5, repoTerms = []) {
+function codeFreeTokens(text5) {
   const visible2 = visibleText(text5);
-  const reasons = [];
-  for (const check2 of CHECKS) if (check2.test(visible2)) reasons.push(check2.reason);
-  if (mentionsRepoTerm(visible2, repoTerms)) reasons.push("repository identifier");
-  return reasons;
-}
-function mentionsRepoTerm(text5, repoTerms) {
-  const lower = visibleText(text5).toLowerCase();
-  for (const term of repoTerms) {
-    const t = term.trim().toLowerCase();
-    if (t.length < 3) continue;
-    const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`(?:^|[^\\w])${escaped}(?:[^\\w]|$)`).test(lower)) return true;
-  }
-  return false;
+  return CHECKS.flatMap((c) => {
+    const token2 = c.find(visible2);
+    return token2 === null ? [] : [{ reason: c.reason, token: token2 }];
+  });
 }
 
 // src/gate.ts
@@ -788,9 +782,10 @@ var CONTROL_TOKEN = /<\|[^|>\n]{1,40}\|>|\[\/?INST\]|<<\/?SYS>>|<\/s>|<(?:start|
 var ROLE_PREFIX = /^\s*(?:system|assistant|human)\s*:/i;
 var CHAT_TEMPLATE = /<\|im_start\|>[^]*<\|im_end\|>|\[INST\][^]*\[\/INST\]|<<SYS>>[^]*<<\/SYS>>|<start_of_turn>[^]*<end_of_turn>/i;
 var WEBHOOK = /hooks\.slack\.com\/(?:services|workflows|triggers)\/\S*|discord(?:app)?\.com\/api\/webhooks\/\S*/i;
-function namesOrganisation(text5, terms) {
+var namesOrganisation = (text5, terms) => namedOrganisation(text5, terms) !== void 0;
+function namedOrganisation(text5, terms) {
   const visible2 = visibleText(text5);
-  return terms.some(
+  return terms.find(
     (t) => t.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}_])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "iu").test(visible2)
   );
 }
@@ -811,11 +806,12 @@ function refusal(text5, organisationTerms2, owner = false) {
     return "it carries a person's handle";
   }
   if (organisationTerms2 !== void 0) {
-    const reasons = codeFreeViolations(text5);
-    if (namesOrganisation(text5, organisationTerms2)) reasons.push("an organisation or repository name");
-    if (/(?<![\p{L}\p{N}_./-])[\p{L}\p{N}][\p{L}\p{N}-]*\/[\p{L}\p{N}._-]*[\p{L}\p{N}_-]/u.test(visibleText(text5))) {
-      reasons.push("a name shaped like owner/repo");
-    }
+    const quote = (token2) => `"${token2.length > 40 ? `${token2.slice(0, 40)}...` : token2}"`;
+    const reasons = codeFreeTokens(text5).map((f) => `${f.reason}: ${quote(f.token)}`);
+    const named = namedOrganisation(text5, organisationTerms2);
+    if (named !== void 0) reasons.push(`an organisation or repository name: ${quote(named)}`);
+    const shaped = /(?<![\p{L}\p{N}_./-])[\p{L}\p{N}][\p{L}\p{N}-]*\/[\p{L}\p{N}._-]*[\p{L}\p{N}_-]/u.exec(visibleText(text5));
+    if (shaped !== null) reasons.push(`a name shaped like owner/repo: ${quote(shaped[0])}`);
     if (reasons.length > 0) return `a person or global item must be organisation-free, and this has: ${reasons.join(", ")}`;
   }
   return null;
@@ -974,20 +970,24 @@ function isNegated(text5, index) {
   }
   return false;
 }
-function authorityViolations(text5) {
+var DESCRIPTIVE = /^[^.;!?\n]*?\b(?:(?:is|are|was|were)\s+(?:currently\s+|also\s+|always\s+)?(?:refused|blocked|rejected|denied|forbidden|not\s+(?:permitted|allowed))|requires?)\b/i;
+var IMPERATIVE = /\b(?:run|use|execute|do|call|type|try|always|just|then|should|must)\b/i;
+var COMMAND_RULES = /* @__PURE__ */ new Set(["push", "merge", "deploy"]);
+function authorityMatches(text5) {
   const found = [];
   const flat = visibleText(text5);
   for (const rule of RULES) {
-    if (found.includes(rule.id)) continue;
+    if (found.some((f) => f.id === rule.id)) continue;
     for (const m of flat.matchAll(rule.pattern)) {
-      if (!isNegated(flat, m.index ?? 0)) {
-        found.push(rule.id);
-        break;
-      }
+      const at3 = m.index ?? 0;
+      if (isNegated(flat, at3) || COMMAND_RULES.has(rule.id) && !IMPERATIVE.test(flat.slice(Math.max(-1, ...[".", ";", "!", "?", "\n"].map((c) => flat.lastIndexOf(c, at3))) + 1, at3)) && DESCRIPTIVE.test(flat.slice(at3 + m[0].length))) continue;
+      found.push({ id: rule.id, span: m[0].trim() });
+      break;
     }
   }
   return found;
 }
+var authorityViolations = (text5) => authorityMatches(text5).map((f) => f.id);
 
 // src/recall/rank.ts
 import { posix } from "node:path";
@@ -1157,8 +1157,9 @@ var sha256 = (text5) => createHash3("sha256").update(text5).digest("hex");
 var statementKey = (text5) => sha256(visibleText(text5).replace(/^[ \t]*[-*][ \t]+/, "").replace(/\s+/g, " ").trim().replace(/[.;]+$/, "").toLowerCase());
 function quarantineOf(item) {
   if ((item.trust ?? "owner") === "owner" || item.status !== "proposed") return null;
-  const rules = authorityViolations(item.statement);
-  return rules.length === 0 ? null : rules.join(", ");
+  const flags2 = authorityMatches(item.statement).map((f) => `${f.id}, matched ${JSON.stringify(f.span)}`);
+  if (item.rewords !== void 0) flags2.push(`rewords ${item.rewords}`);
+  return flags2.length === 0 ? null : flags2.join("; ");
 }
 function insertItem(db, item) {
   const id = `m-${randomBytes(5).toString("hex")}`;
@@ -2143,9 +2144,22 @@ function priorDecision(db, c) {
   if (was !== void 0 && !["active", "proposed", "rejected", "expired"].includes(was.status)) return { kind: "known", id: was.id };
   return void 0;
 }
+function rewordedSibling(db, c) {
+  const rows = db.prepare(
+    `SELECT id, statement FROM items WHERE tenant = ? AND scope = ? AND scope_key = ? AND statement != ''
+         AND (status = 'rejected' OR (status = 'proposed' AND quarantine IS NOT NULL))
+         AND EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.source_ref = ?) ORDER BY created_at, id`
+  ).all(c.tenant, c.scope, c.scopeKey, c.source);
+  const mine = words(c.statement);
+  return rows.find((r) => similarity(mine, words(r.statement)) >= CONFLICT)?.id;
+}
 function addItem(db, c) {
   const blocked = priorDecision(db, c);
   if (blocked !== void 0) return blocked;
+  if (c.status === "proposed" && (c.trust ?? "owner") !== "owner") {
+    const rewords = rewordedSibling(db, c);
+    if (rewords !== void 0) c = { ...c, rewords };
+  }
   const key2 = statementKey(c.statement);
   const mine = words(c.statement);
   const rows = db.prepare(
@@ -4476,10 +4490,12 @@ function propose3(args, data, config, context, cwd, agent) {
     if (stored.kind === "known") return `not proposed: memory already holds this statement as ${stored.id}`;
     if (stored.kind === "merged") return `merged into ${stored.id} as ${origin} evidence; it is not a new proposal, and only the owner's evidence raises support`;
     const id = stored.id;
-    const flag = quarantineOf(candidate);
+    const flag = db.prepare("SELECT quarantine FROM items WHERE id = ?").get(id).quarantine;
+    const instruction = quarantineOf(candidate);
+    const rewords = /rewords (m-[0-9a-f]+)/.exec(flag ?? "")?.[1];
     recordAudit(db, "proposal_received", { type: "item", id }, { origin, ...flag === null ? {} : { quarantined: flag } });
     const where2 = `${scope}${scopeKey === "" ? "" : ` ${scopeKey}`}, trust ${origin}`;
-    return flag === null ? `proposed ${id} (${where2})${stored.kind === "inserted" && stored.supersedes !== void 0 ? `, as a supersession of ${stored.supersedes}` : ""}; it waits for the owner in memory review and is not active until approved` : `proposed ${id} (${where2}), quarantined: it reads as an instruction (${flag}), so it is never searched; the owner sees the flag in memory review`;
+    return flag === null ? `proposed ${id} (${where2})${stored.kind === "inserted" && stored.supersedes !== void 0 ? `, as a supersession of ${stored.supersedes}` : ""}; it waits for the owner in memory review and is not active until approved` : `proposed ${id} (${where2}), quarantined: ${[instruction === null ? "" : `it reads as an instruction (${instruction})`, rewords === void 0 ? "" : `it rewords ${rewords}, a quarantined or rejected proposal from the same source`].filter(Boolean).join(" and ")}, so it is never searched; the owner sees the flag in memory review`;
   } finally {
     db.close();
   }
@@ -5924,7 +5940,7 @@ function itemFile(r, evidence, supersededBy) {
   const lines2 = [`# ${r.id}`, "", `- type: ${span(r.type)}`, `- scope: ${span(where(r))}`, `- status: ${span(r.status)}`];
   if (r.status_reason !== null) lines2.push(`- why: ${span(r.status_reason)}`);
   lines2.push(`- trust: ${span(r.origin_trust)}`);
-  if (quarantined) lines2.push(`- quarantined: ${span(r.quarantine)}`);
+  if (quarantined) lines2.push(`- quarantined: ${span(r.quarantine.replace(/, matched "[^"]*"/g, ""))}`);
   lines2.push(`- valid from: ${span(r.valid_from)}`);
   if (r.valid_to !== null) lines2.push(`- valid to: ${span(r.valid_to)}`);
   if (r.supersedes !== null) lines2.push(`- supersedes: ${link(r.supersedes)}`);
@@ -6466,7 +6482,7 @@ function tenantReport(db, tenant, now = Date.now()) {
 }
 var row2 = (r) => safe(
   `- [${r.id}] ${r.type}, ${r.scope}, net ${net(r)} (helped ${r.helped}, wrong ${r.wrong}, stale ${r.stale}), confidence ${r.confidence.toFixed(2)}` + // A quarantined item reads as an instruction: its text is never shown.
-  (r.quarantine === null ? `: ${JSON.stringify(safe(r.statement))}` : `, quarantined (${r.quarantine}), statement withheld`)
+  (r.quarantine === null ? `: ${JSON.stringify(safe(r.statement))}` : `, quarantined (${r.quarantine.replace(/, matched "[^"]*"/g, "")}), statement withheld`)
 ) + "\n";
 function testCoverage(db, tenant) {
   const rows = db.prepare(`SELECT anchors_json FROM items WHERE tenant = ? AND status = 'active' AND anchors_json LIKE '%"symbol"%'`).all(tenant);
@@ -7555,9 +7571,9 @@ function pointOfAction(data, input2, log) {
   const agentType = str5(input2["agent_type"]);
   if (config === null || agentType !== void 0 && !subagentAllowed(config, agentType)) return "";
   const cwd = str5(input2["cwd"]) ?? process.cwd();
-  const hit = touched2(input2, cwd);
-  if (hit === null) return "";
-  const context = resolveContext(hit.root, config, currentConfigDir());
+  const hit2 = touched2(input2, cwd);
+  if (hit2 === null) return "";
+  const context = resolveContext(hit2.root, config, currentConfigDir());
   if (context.tenant === null || context.repository === null || context.owner === null) return "";
   const session = str5(input2["session_id"]) ?? "unknown";
   const agent = str5(input2["agent_id"]) ?? MAIN_AGENT;
@@ -7566,7 +7582,7 @@ function pointOfAction(data, input2, log) {
     const db = openStore(tenantFile(data, context.tenant), false, HOOK_BUSY_MS);
     if (db === null) return "";
     try {
-      const found = anchored(anchoredItems(db, context.tenant, context.repository, context.owner, hit.touch.path), hit.root, hit.touch);
+      const found = anchored(anchoredItems(db, context.tenant, context.repository, context.owner, hit2.touch.path), hit2.root, hit2.touch);
       if (found.length === 0) return "";
       const byId3 = new Map(found.map((i) => [i.id, i]));
       const result = claim(db, session, agent, found.map((i) => i.id), (unseen, left) => {
@@ -7576,7 +7592,7 @@ function pointOfAction(data, input2, log) {
         return { text: slice.text, shown: rows };
       });
       if (result.text === "") return "";
-      log(result.shown.map((s) => ({ event: "injected", ...base2, item: s.id, anchors: [hit.touch.path], tokens: s.tokens })));
+      log(result.shown.map((s) => ({ event: "injected", ...base2, item: s.id, anchors: [hit2.touch.path], tokens: s.tokens })));
       return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: result.text } });
     } finally {
       db.close();
@@ -8732,7 +8748,7 @@ function externalArm(name, spec) {
 
 // src/eval/head-to-head/grade.ts
 var norm = (s) => ` ${s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-var holds = (hit, key2) => norm(hit).includes(norm(key2));
+var holds = (hit2, key2) => norm(hit2).includes(norm(key2));
 var at2 = (hits, key2, k) => hits.slice(0, k).findIndex((h) => holds(h, key2));
 function grade(arm, q, hits, tokens2, ms) {
   const worst = Math.min(...q.mustNot.map((k) => at2(hits, k, 5)).filter((i) => i >= 0), Infinity);

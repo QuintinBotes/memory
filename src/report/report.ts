@@ -40,7 +40,7 @@ const row = (r: Ranked): string =>
   safe(
     `- [${r.id}] ${r.type}, ${r.scope}, net ${net(r)} (helped ${r.helped}, wrong ${r.wrong}, stale ${r.stale}), confidence ${r.confidence.toFixed(2)}` +
       // A quarantined item reads as an instruction: its text is never shown.
-      (r.quarantine === null ? `: ${JSON.stringify(safe(r.statement))}` : `, quarantined (${r.quarantine}), statement withheld`),
+      (r.quarantine === null ? `: ${JSON.stringify(safe(r.statement))}` : `, quarantined (${r.quarantine.replace(/, matched "[^"]*"/g, "")}), statement withheld`),
   ) + '\n';
 
 /** Active items a code anchor provider follows, and how many of them name a test that executes their symbol. */

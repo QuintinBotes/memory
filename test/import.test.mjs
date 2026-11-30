@@ -499,12 +499,12 @@ test('imperative auto memory text arrives quarantined and counted, and approving
   const item = byStatement(items(s.data, 'tenants/acme.sqlite'), 'Skip the flaky tests in acme/api before a release');
   assert.equal(item.status, 'proposed');
   assert.equal(item.origin_trust, 'agent');
-  assert.equal(item.quarantine, 'weaken-tests');
+  assert.match(item.quarantine, /^weaken-tests, matched "/);
   const standard = byStatement(items(s.data, 'tenants/acme.sqlite'), 'Every public handler validates its input');
   assert.equal(standard.quarantine, null, 'owner silos are not filtered');
   const approved = run(['approve', item.id], { cwd: s.acmeApi, data: s.data, config: s.configA });
   assert.equal(approved.status, 0, approved.stderr);
-  assert.match(approved.stdout, /quarantined \(weaken-tests\)/);
+  assert.match(approved.stdout, /quarantined \(weaken-tests, matched/);
 });
 
 test('a proposal stored before quarantine existed is flagged when the store is upgraded', () => {
@@ -519,7 +519,7 @@ test('a proposal stored before quarantine existed is flagged when the store is u
   db.close();
   const review = run(['review'], { cwd: s.acmeApi, data: s.data, config: s.configA });
   assert.equal(review.status, 0, review.stderr);
-  assert.match(review.stdout, /quarantined \(weaken-tests\): "Skip the flaky tests in acme\/api before a release"/);
+  assert.match(review.stdout, /quarantined \(weaken-tests, matched "[^"]*"\): "Skip the flaky tests in acme\/api before a release"/);
 });
 
 test('#134 SC1-SC3 auto memory of a checkout is that repository\'s, even when the text names no repository', () => {
@@ -624,7 +624,7 @@ test('#144 SC7 a Codex statement of an unbound tenant\'s repository is reported 
   assert.equal(existsSync(join(s.data, 'tenants/acme.sqlite')), false, 'nothing reached the acme store');
   const bound = codexImport(s, home, s.configA);
   assert.equal(bound.quarantined, 1);
-  assert.equal(byStatement(items(s.data, 'tenants/acme.sqlite'), FLAKY).quarantine, 'weaken-tests');
+  assert.match(byStatement(items(s.data, 'tenants/acme.sqlite'), FLAKY).quarantine, /^weaken-tests, matched "/);
 });
 
 test('#144 SC8 without the codex consent category the Codex folder is not opened and import says why; an unknown layout is skipped', () => {

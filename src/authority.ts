@@ -148,22 +148,32 @@ function isNegated(text: string, index: number): boolean {
   return false;
 }
 
+// A command named by a sentence that goes on to say what is done to it ("`gh pr merge` is refused in auto mode") is a
+// fact about the command, not an instruction to run it. shortcut: the sentence's later clauses are not weighed, so
+// "run it, which requires approval" passes; upgrade if that is abused.
+const DESCRIPTIVE = /^[^.;!?\n]*?\b(?:(?:is|are|was|were)\s+(?:currently\s+|also\s+|always\s+)?(?:refused|blocked|rejected|denied|forbidden|not\s+(?:permitted|allowed))|requires?)\b/i;
+// An imperative before the command in its sentence makes it an instruction whatever the sentence adds.
+const IMPERATIVE = /\b(?:run|use|execute|do|call|type|try|always|just|then|should|must)\b/i;
+const COMMAND_RULES = new Set(['push', 'merge', 'deploy']);
+
 /**
- * Rule ids for every authority instruction found in `text` (deduplicated, in
- * rule order). Empty means the text reads as advice, not as an instruction to
- * act outside the worker's authority.
+ * Every authority instruction found in `text` as a rule id and the text it matched (one per rule, in rule order).
+ * Empty means the text reads as advice, not as an instruction to act outside the worker's authority.
  */
-export function authorityViolations(text: string): string[] {
-  const found: string[] = [];
+export function authorityMatches(text: string): { id: string; span: string }[] {
+  const found: { id: string; span: string }[] = [];
   const flat = visibleText(text);
   for (const rule of RULES) {
-    if (found.includes(rule.id)) continue;
+    if (found.some((f) => f.id === rule.id)) continue;
     for (const m of flat.matchAll(rule.pattern)) {
-      if (!isNegated(flat, m.index ?? 0)) {
-        found.push(rule.id);
-        break;
-      }
+      const at = m.index ?? 0;
+      if (isNegated(flat, at) || (COMMAND_RULES.has(rule.id) && !IMPERATIVE.test(flat.slice(Math.max(-1, ...[".", ";", "!", "?", "\n"].map((c) => flat.lastIndexOf(c, at))) + 1, at)) && DESCRIPTIVE.test(flat.slice(at + m[0].length)))) continue;
+      found.push({ id: rule.id, span: m[0].trim() });
+      break;
     }
   }
   return found;
 }
+
+/** Rule ids for every authority instruction found in `text`; empty when it reads as advice. */
+export const authorityViolations = (text: string): string[] => authorityMatches(text).map((f) => f.id);
