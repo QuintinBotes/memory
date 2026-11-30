@@ -4322,7 +4322,7 @@ function get(args, data, context, cwd) {
   if (args["budget"] !== void 0) throw new ToolError("budget applies to batch reads");
   const id = text2(args, "id");
   const found = itemDetail(data, context, cwd, id);
-  if (!found) throw new ToolError(`no item ${id} here; memory_search finds the items this repository may see`);
+  if (!found) throw new ToolError(missing(data, context, id));
   return fence(ITEMS_LABEL, format === "json" ? safeJson(found.view) + "\n" : detailRows(found));
 }
 function batchGet(args, format, data, context, cwd) {
@@ -4406,6 +4406,14 @@ function itemDetail(data, context, cwd, id, evidenceLimit = -1) {
   };
   return { ...found, view, anchors, status, anchorStatus, level, taint };
 }
+function missing(data, context, id) {
+  const row4 = first(data, context, (db, store) => db.prepare(`SELECT status, quarantine FROM items WHERE id = ? AND ${store.where}`).get(id, ...store.params));
+  if (row4?.status === "proposed") {
+    return `${id} is a proposal waiting for the owner in memory review${row4.quarantine === null ? "" : `, quarantined (${row4.quarantine})`}; it can be read and rated once approved`;
+  }
+  if (row4 !== void 0) return `${id} is ${row4.status === "active" ? "expired or superseded" : row4.status}, so memory_search does not return it`;
+  return `no item ${id} is visible from this repository; memory_search finds the items it may see`;
+}
 function propose3(args, data, config, context, cwd, agent) {
   const automated = automationRefusal(config);
   if (automated !== null) throw new ToolError(`not proposed: ${automated}`);
@@ -4475,7 +4483,7 @@ function feedback(args, data, context, cwd) {
       throw error;
     }
   });
-  if (done === void 0) throw new ToolError(`no active item ${id} here; feedback applies to items memory_search can return`);
+  if (done === void 0) throw new ToolError(missing(data, context, id));
   return done;
 }
 async function call(name, args, data, cwd, agent) {

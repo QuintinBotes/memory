@@ -261,7 +261,7 @@ function get(args: Args, data: string, context: Context, cwd: string): string {
   if (args['budget'] !== undefined) throw new ToolError('budget applies to batch reads');
   const id = text(args, 'id');
   const found = itemDetail(data, context, cwd, id);
-  if (!found) throw new ToolError(`no item ${id} here; memory_search finds the items this repository may see`);
+  if (!found) throw new ToolError(missing(data, context, id));
   return fence(ITEMS_LABEL, format === 'json' ? safeJson(found.view) + '\n' : detailRows(found));
 }
 
@@ -339,6 +339,17 @@ export function itemDetail(data: string, context: Context, cwd: string, id: stri
     validFrom: row.valid_from, taint: taint === '' ? null : taintList(taint), evidence,
   };
   return { ...found, view, anchors, status, anchorStatus, level, taint };
+}
+
+/** Why an id cannot be read or rated here: a proposal of this checkout's stores waits for the owner; anything else is not visible from here. */
+function missing(data: string, context: Context, id: string): string {
+  const row = first(data, context, (db, store) =>
+    db.prepare(`SELECT status, quarantine FROM items WHERE id = ? AND ${store.where}`).get(id, ...store.params) as { status: string; quarantine: string | null } | undefined);
+  if (row?.status === 'proposed') {
+    return `${id} is a proposal waiting for the owner in memory review${row.quarantine === null ? '' : `, quarantined (${row.quarantine})`}; it can be read and rated once approved`;
+  }
+  if (row !== undefined) return `${id} is ${row.status === 'active' ? 'expired or superseded' : row.status}, so memory_search does not return it`;
+  return `no item ${id} is visible from this repository; memory_search finds the items it may see`;
 }
 
 function propose(args: Args, data: string, config: Config, context: Context, cwd: string, agent: string): string {
@@ -422,7 +433,7 @@ function feedback(args: Args, data: string, context: Context, cwd: string): stri
       throw error;
     }
   });
-  if (done === undefined) throw new ToolError(`no active item ${id} here; feedback applies to items memory_search can return`);
+  if (done === undefined) throw new ToolError(missing(data, context, id));
   return done;
 }
 
