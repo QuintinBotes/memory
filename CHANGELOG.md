@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `memory doctor` reads the memory entry of a catalog marketplace for the version check, and reports `off` when the catalog pins no version, instead of failing (#182, #183).
+
 - `memory_get` and `memory_feedback` on a proposal say it waits for the owner in memory review, and whether it was quarantined, instead of "no item here" (#177, #180).
 - `memory import` takes an auto memory file's body, not a topic-style description, as the statement, and maps frontmatter `type` to an item type; `--dry-run` names which was used (#178, #181).
 - Scope capture taint to external reads before each item's evidence line, and count Bash `gh`, `curl` and `wget` reads (#174).

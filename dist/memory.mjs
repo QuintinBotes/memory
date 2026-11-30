@@ -7790,8 +7790,13 @@ function versionCheck(configDir) {
   const installed = key2 === void 0 ? void 0 : plugins[key2]?.[0]?.version;
   if (key2 === void 0 || installed === void 0) return off("version", `running ${running}; not installed from a marketplace in this Claude Code config`);
   const market = key2.slice("memory@".length);
-  const held2 = readJson(join14(configDir, "plugins", "marketplaces", market, ".claude-plugin", "plugin.json"))?.version;
-  if (typeof held2 !== "string") return fail("version", `installed ${installed}; the ${market} marketplace checkout was not found`, `/plugin marketplace update ${market}`);
+  const dir = join14(configDir, "plugins", "marketplaces", market);
+  const entry = readJson(join14(dir, ".claude-plugin", "marketplace.json"))?.plugins?.find((p) => p.name === "memory");
+  const held2 = entry?.version ?? readJson(join14(dir, typeof entry?.source === "string" ? entry.source : ".", ".claude-plugin", "plugin.json"))?.version;
+  if (typeof held2 !== "string") {
+    if (entry !== void 0) return off("version", `installed ${installed}; the ${market} marketplace does not pin a version; running ${running}`);
+    return fail("version", `installed ${installed}; the ${market} marketplace checkout was not found`, `/plugin marketplace update ${market}`);
+  }
   if (held2 !== installed) return fail("version", `installed ${installed}, the ${market} marketplace holds ${held2}`, `/plugin update ${key2}`);
   return ok("version", `installed ${installed}, as the ${market} marketplace holds; running ${running}`);
 }
