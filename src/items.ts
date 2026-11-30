@@ -291,13 +291,18 @@ export function closeQuestion(db: DatabaseSync, id: string): boolean {
   });
 }
 
-/** bm25 of each item whose statement or rationale holds any of `terms`, by id. */
+/** bm25 of each item whose statement or rationale holds at least a quarter of `terms`, by id: one word of a long query is no match (#172). */
 export function textMatches(db: DatabaseSync, terms: readonly string[]): Map<string, number> {
   if (terms.length === 0) return new Map();
   const rows = db
     .prepare('SELECT item_id, bm25(items_fts, 0, 1, 0.5) AS rank FROM items_fts WHERE items_fts MATCH ?')
     .all(terms.map((t) => `"${t}"`).join(' OR ')) as { item_id: string; rank: number }[];
-  return new Map(rows.map((r) => [r.item_id, r.rank]));
+  if (terms.length <= 4) return new Map(rows.map((r) => [r.item_id, r.rank]));
+  const shared = new Map<string, number>();
+  for (const t of terms) {
+    for (const r of db.prepare('SELECT item_id FROM items_fts WHERE items_fts MATCH ?').all(`"${t}"`) as { item_id: string }[]) shared.set(r.item_id, (shared.get(r.item_id) ?? 0) + 1);
+  }
+  return new Map(rows.filter((r) => (shared.get(r.item_id) ?? 0) * 4 >= terms.length).map((r) => [r.item_id, r.rank]));
 }
 
 /**

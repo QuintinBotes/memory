@@ -12,7 +12,7 @@ import { addItem } from '../consolidate.ts';
 import { displayPath, judge, loadInstructions, type Withheld } from '../instructions.ts';
 import { logWithheld } from '../store/injections.ts';
 import { ORIGINS, PERSON_SCOPE, SCOPES, TENANT_SCOPE, TYPES, quarantineOf, taintList, type Anchor, type NewItem, type Scope, type Trust } from '../items.ts';
-import { READS_EXPIRED, band, confidence, rank, searchTerms, type Hit } from '../recall/rank.ts';
+import { RANKING, READS_EXPIRED, band, confidence, rank, searchTerms, type Hit } from '../recall/rank.ts';
 import { fuse, type Ranker } from '../recall/fuse.ts';
 import { rerank } from '../recall/rerank.ts';
 import { similarities } from '../recall/semantic.ts';
@@ -196,7 +196,7 @@ async function search(args: Args, data: string, config: Config, context: Context
   // The notes sit outside the fence: they are memory's own sentences, not items.
   const note = found.note + (elsewhere && paths.length > 0 ? `Paths are not matched against anchors: ${reach!.repository} is not this checkout.\n` : '');
   if (found.hits.length === 0) return `${note}No memory item matches.`;
-  return note + fence(ITEMS_LABEL, found.hits.map((h) => `${leanRow(h.item, h.why, LEAN_ROW_TOKENS)}\n`).join(''));
+  return note + fence(ITEMS_LABEL, found.hits.map((h) => `${leanRow(h.item, h.why, Math.floor((LEAN_ROW_TOKENS * RANKING.limit) / found.hits.length))}\n`).join(''));
 }
 
 /**

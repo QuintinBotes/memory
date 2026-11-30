@@ -52,11 +52,13 @@ const provingTest = (anchors: Anchor[]): string => {
 
 const cut = (text: string, room: number): string => (text.length <= room ? text : `${text.slice(0, Math.max(0, room - 1))}…`);
 const cutLeft = (text: string, room: number): string => (text.length <= room ? text : `…${text.slice(text.length - room + 1)}`);
+const cutMiddle = (text: string, room: number): string =>
+  text.length <= room ? text : `${text.slice(0, Math.ceil((room - 1) / 2))}…${text.slice(text.length - Math.floor((room - 1) / 2))}`;
 
 /**
  * `[id] type · name path:line · statement (source)`, then ` · why: points`
- * when given. Within `maxTokens` (four characters each), the location and
- * source are shortened from the left and the statement is cut, marked with
+ * when given. Within `maxTokens` (four characters each), the location is shortened from the left,
+ * the source in the middle (its kind prefix stays) and the statement is cut, marked with
  * an ellipsis; memory_get shows the item whole.
  */
 export function leanRow(item: Visible, why = '', maxTokens = Infinity): string {
@@ -74,7 +76,7 @@ export function leanRow(item: Visible, why = '', maxTokens = Infinity): string {
   if (row.length <= room) return row;
   // Shorten the parts around the statement, harder each time, until the statement keeps room of its own: the row never exceeds its budget.
   for (const [n, k, tst, taint, w] of [[40, 40, 50, Infinity, Infinity], [30, 30, 40, 40, 60], [16, 16, 24, 16, 24]] as const) {
-    const [src, loc, p, ta, wh] = [cutLeft(source, n), cutLeft(where, k), cutLeft(proof, tst), cut(taintText, taint), cut(why, w)];
+    const [src, loc, p, ta, wh] = [cutMiddle(source, n), cutLeft(where, k), cutLeft(proof, tst), cut(taintText, taint), cut(why, w)];
     const space = room - build('', src, loc, p, ta, wh).length;
     if (space >= MIN_STATEMENT || n === 16) return cut(build(cut(statement, Math.max(0, space)), src, loc, p, ta, wh), room);
   }
