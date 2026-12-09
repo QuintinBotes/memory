@@ -68,7 +68,8 @@ test("Explore, Plan and Review Voice's agents get nothing", () => {
   for (const type of ['Explore', 'Plan', 'review-voice:diff-analyst', 'review-voice:challenger', 'challenger', 'statusline-setup']) {
     assert.equal(context(subagent(s.acmeApi, s.data, s.configA, type)), null, type);
   }
-  assert.deepEqual(logged(s.data), []);
+  // Nothing was injected; only each refused type is noted, for doctor (#201).
+  assert.deepEqual(logged(s.data).filter((e) => e.event !== 'not-allowed'), []);
   // A session started as one of them with --agent, at startup or after a compaction, gets nothing either.
   for (const [source, type] of [['startup', 'review-voice:evidence-verifier'], ['compact', 'Explore'], ['compact', 'diff-analyst']]) {
     const r = run(['session-start'], { cwd: s.acmeApi, data: s.data, config: s.configA, input: JSON.stringify({ session_id: 's1', hook_event_name: 'SessionStart', source, agent_type: type, cwd: s.acmeApi }) });

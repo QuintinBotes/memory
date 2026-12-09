@@ -1422,8 +1422,13 @@ function subagentStart(data: string): void {
     const input = hookInput();
     const type = input['agent_type'];
     const config = loadConfig(data);
-    if (!recallOn(config) || typeof type !== 'string' || !subagentAllowed(config, type)) return;
+    if (!recallOn(config) || typeof type !== 'string') return;
     const id = (v: unknown) => (typeof v === 'string' && v !== '' ? v : 'unknown');
+    if (!subagentAllowed(config, type)) {
+      // Only the type, so doctor can name what to add to subagentTypes (#201).
+      if (covers(config, 'subagentTypes')) appendInjections(data, [`${JSON.stringify({ event: 'not-allowed', session: id(input['session_id']), agentType: type.slice(0, 120), via: 'subagent-start', at: new Date().toISOString() })}\n`]);
+      return;
+    }
     let slice: ReturnType<typeof hookSlice>;
     const withheld: Withheld[] = [];
     try {

@@ -201,7 +201,11 @@ and is bound to the tenant, so install and `memory init --bind` in every
 `CLAUDE_CONFIG_DIR` you start sessions with, and run `memory doctor` with each
 (its `binding` and `version` lines). A subagent type you rely on, such as a
 plugin's reviewer or implementer, gets nothing until it is listed in
-`subagentTypes`; `Explore`, `Plan` and Review Voice's agents never do.
+`subagentTypes`; `Explore`, `Plan` and Review Voice's agents never do. Once
+you agree to plan version 19, each refused type is noted in
+`logs/injections.jsonl` (the type, session id and time only), and
+`memory doctor` names the types that started in the last 7 days without the
+slice. The plan `memory init` prints lists each of these paths, on or off.
 Sessions started by automation recall as any other; they only do not capture
 or propose unless `memory init --automation on`.
 
