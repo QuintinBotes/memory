@@ -2,7 +2,7 @@ import { DEFAULT_SESSION_BUDGET, currentConfigDir, neverSubagent } from '../conf
 import { resolveContext } from '../context.ts';
 import { textMatches } from '../items.ts';
 import { rank, searchTerms } from '../recall/rank.ts';
-import { visibleItems } from '../recall/visible.ts';
+import { visibleItems, withTextRatio } from '../recall/visible.ts';
 import { ITEMS_LABEL, fence } from '../render/rows.ts';
 import { estimate, row, sessionSlice } from '../slice.ts';
 import { HOOK_BUSY_MS, openStore } from '../store/db.ts';
@@ -57,10 +57,12 @@ export function promptRecall(data: string, input: Record<string, unknown>, log: 
       if (over.size === 0) return '';
       // Then the candidates memory_search would see (active, this repository's, not repeated by an instruction file),
       // so the slice printed at session start can be left out: it is chosen from the same items.
-      const items = visibleItems(data, context, cwd, terms, HOOK_BUSY_MS, []);
+      const items = visibleItems(data, context, cwd, [], HOOK_BUSY_MS, []);
       const inSlice = new Set(sessionSlice(items, config.sessionBudget ?? DEFAULT_SESSION_BUDGET, config.pointOfAction === true).shown.map((i) => i.id));
       // Only the tenant's own items: the ledger that keeps them to once per agent lives in the tenant's file.
-      const eligible = items.filter((i) => over.has(i.id) && i.anchors.length === 0 && !inSlice.has(i.id) && (i.scope === 'repository' || i.scope === 'organisation'));
+      const candidates = items.filter((i) => over.has(i.id) && i.anchors.length === 0 && !inSlice.has(i.id) && (i.scope === 'repository' || i.scope === 'organisation'));
+      // A whole prompt has many terms, so search's quarter-of-terms floor would drop what the bar above let in.
+      const eligible = withTextRatio(candidates, textMatches(db, terms, false));
       const hits = rank(eligible, [], Date.now(), undefined, undefined, [], context.repository).map((h) => h.item);
       if (hits.length === 0) return '';
       const byId = new Map(hits.map((i) => [i.id, i]));
