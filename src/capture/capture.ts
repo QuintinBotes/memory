@@ -19,6 +19,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { filterModel, type Candidate } from './model.ts';
 import { DAILY_CAP, dailyCap } from './cost.ts';
 import { HIDDEN, hidePrivateRecords } from './transcripts.ts';
+import { episodic } from '../review/provisional.ts';
 
 /** The newest this many characters of a session go to the model. */
 export const MAX_TRANSCRIPT_CHARS = 48_000;
@@ -250,13 +251,19 @@ export function keepCandidates(
   context: { tenant: string; repository: string },
   candidates: Candidate[],
   from: { session: string; agent: string; source: string; taint: string[] | ((evidence: string) => string[]); locate?: (candidate: Candidate, id: string) => void },
-): { saved: number; merged: number; queued: number } {
+): { saved: number; merged: number; queued: number; episodic: number } {
   let saved = 0;
   let merged = 0;
   let queued = 0;
+  let episodes = 0;
   for (const c of candidates) {
     const statement = c.statement.replace(/\s+/g, ' ').trim();
     if (refusal(statement) !== null) continue;
+    // One session's note, not a lesson: not stored, only counted (#200).
+    if (episodic(statement)) {
+      episodes++;
+      continue;
+    }
     const evidence = `Evidence: ${c.evidence.replace(/\s+/g, ' ').trim()}`.slice(0, 200);
     const taint = typeof from.taint === 'function' ? from.taint(c.evidence) : from.taint;
     const item = {
@@ -270,6 +277,7 @@ export function keepCandidates(
       anchors: [],
       source: from.source,
       trust: 'agent' as const,
+      provisional: true,
       ...(taint.length === 0 ? {} : { taint: taint.join(';') }),
     };
     const status = quarantineOf({ ...item, status: 'proposed' }) === null ? ('active' as const) : ('proposed' as const);
@@ -282,7 +290,7 @@ export function keepCandidates(
       recordAudit(db, 'item_captured', { type: 'item', id: stored.id }, { session: from.session, agent: from.agent, status });
     }
   }
-  return { saved, merged, queued };
+  return { saved, merged, queued, episodic: episodes };
 }
 
 async function captureLocked(
@@ -344,11 +352,11 @@ async function captureLocked(
   } finally {
     db.close();
   }
-  const { saved, merged, queued } = kept;
+  const { saved, merged, queued, episodic: episodes } = kept;
   const usage = model.usage ?? { input: 0, output: 0 };
-  summarise(data, { session, agent, model: settings.model === 'haiku' ? settings.apiModel : settings.model === 'ollama' ? settings.localModel : settings.model, inputTokens: usage.input, outputTokens: usage.output, via: model.via, candidates: candidates.length, saved, merged });
+  summarise(data, { session, agent, model: settings.model === 'haiku' ? settings.apiModel : settings.model === 'ollama' ? settings.localModel : settings.model, inputTokens: usage.input, outputTokens: usage.output, via: model.via, candidates: candidates.length, saved, merged, episodic: episodes });
   commitWatermark(data, session, complete);
-  return `captured ${saved} (${queued} quarantined), merged ${merged} as evidence`;
+  return `captured ${saved} (${queued} quarantined), merged ${merged} as evidence, left out ${episodes} as one session's notes`;
 }
 
 function excerpt(lines: string[], first: number, last: number): string[] {

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Captured items start provisional: searchable, out of the session slice and out of `memory share`, promoted when a second source repeats them, an agent reports them helped, or the owner approves or renews them, and expired 30 days after capture otherwise. Capture leaves out one-episode notes. `memory review --triage` and `memory triage <group> keep|drop|top=<n>` decide groups; `memory sweep --provisional` moves earlier captures to provisional. Schema version 24 adds `provisional_at` and `seen` (#200).
 - Merging a release PR tags `vx.y.z` and publishes a GitHub release with its CHANGELOG section, and `memory` given an unknown command names its version and links the CHANGELOG, since a newer version may have the command (#192).
 - `memory doctor` names the subagent types that started in the last 7 days without the slice, and the plan `memory init` prints lists each recall path, on or off, and its switch (#201). Plan version 19 adds the `subagentTypes` category: until you confirm it, no type is noted.
 - `memory doctor` says whether prompt recall is on and which subagent types get the slice, and the README has a "Making every session read memory" section (#201).

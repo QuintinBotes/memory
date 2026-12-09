@@ -32,7 +32,8 @@ export function row(item: Visible): string {
     .join(', ');
   const source = item.source !== '' && item.source !== 'remember' ? ` ${item.source}` : '';
   const taint = item.taint === undefined ? '' : ` [tainted: ${taintList(item.taint)}]`;
-  return safe(`- [${item.id}] ${item.type}: ${item.statement}${anchors ? ` (${anchors})` : ''}${source}${taint}`) + '\n';
+  const provisional = item.provisional === true ? ' [provisional]' : '';
+  return safe(`- [${item.id}] ${item.type}: ${item.statement}${anchors ? ` (${anchors})` : ''}${source}${taint}${provisional}`) + '\n';
 }
 
 function compose(rows: string[], more: number, anchored: number): string {
@@ -62,7 +63,9 @@ export function chooseSlice(items: Visible[], budget: number, anchored = 0): { t
 }
 
 /** The session-start slice: with recall at the point of action on, anchored items wait for their code and are only counted. */
-export function sessionSlice(items: Visible[], budget: number, pointOfAction: boolean): { text: string; shown: Visible[] } {
+export function sessionSlice(all: Visible[], budget: number, pointOfAction: boolean): { text: string; shown: Visible[] } {
+  // A provisional capture waits for a search, a prompt or promotion, never the slice (#200).
+  const items = all.filter((i) => i.provisional !== true);
   if (!pointOfAction) return chooseSlice(items, budget);
   const unanchored = items.filter((i) => i.anchors.length === 0);
   return chooseSlice(unanchored, budget, items.length - unanchored.length);
