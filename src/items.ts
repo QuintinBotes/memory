@@ -64,6 +64,8 @@ export interface NewItem {
   originRepository?: string | null;
   /** The quarantined or rejected proposal this one rewords, found by `addItem`: it is stored quarantined too. */
   rewords?: string;
+  /** A captured item: active but provisional, out of the session slice until promoted (#200). */
+  provisional?: boolean;
 }
 
 /** What the slice and the list show. */
@@ -84,6 +86,8 @@ export interface Visible {
   taint?: string;
   /** The repository it was learned in, null when unknown. */
   origin?: string | null;
+  /** A captured item not yet promoted (#200): searchable, never in the session slice. */
+  provisional?: true;
   /** A search's full-text match, against the best match in the same store: 1 is the best. */
   textRatio?: number;
   /** On a search as of a date: when this version became valid and when it was replaced, null while it is current. */
@@ -132,12 +136,13 @@ export function insertItem(db: DatabaseSync, item: NewItem): string {
   inTransaction(db, () => {
     db.prepare(
       `INSERT INTO items (id, tenant, scope, scope_key, type, statement, statement_key, rationale, status, status_reason,
-         authority, origin_trust, quarantine, anchors_json, valid_from, valid_to, created_at, supersedes, origin_repository)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'advisory', ?, ?, ?, ?, ?, ?, ?, ?)`,
+         authority, origin_trust, quarantine, anchors_json, valid_from, valid_to, created_at, supersedes, origin_repository, provisional_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'advisory', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id, item.tenant, item.scope, item.scopeKey, item.type, item.statement, statementKey(item.statement), item.rationale,
       item.status ?? 'active', item.statusReason ?? null, trust, quarantineOf(item), JSON.stringify(item.anchors), now,
       item.validTo ?? null, now, item.supersedes ?? null, item.originRepository !== undefined ? item.originRepository : item.scope === 'repository' ? item.scopeKey : null,
+      item.provisional === true && (item.status ?? 'active') === 'active' ? now : null,
     );
     db.prepare(
       `INSERT INTO evidence (id, item_id, source_ref, author_role, quote_hash, captured_at, extractor, taint)
@@ -154,7 +159,7 @@ const COLUMNS = `SELECT id, scope, type, statement, support, helped, wrong, cont
   coalesce(reinforced_at, valid_from) AS reinforced, anchors_json,
   (SELECT source_ref FROM evidence e WHERE e.item_id = items.id ORDER BY captured_at, id LIMIT 1) AS source,
   (SELECT group_concat(DISTINCT taint) FROM evidence e WHERE e.item_id = items.id AND taint IS NOT NULL) AS taint,
-  origin_repository AS origin`;
+  origin_repository AS origin, provisional_at IS NOT NULL AS provisional`;
 /** Active items that do not read as expired: the only ones any recall shows. */
 const SELECT = `${COLUMNS} FROM items WHERE status = 'active' AND valid_to IS NULL AND NOT ${READS_EXPIRED}`;
 
@@ -186,6 +191,7 @@ interface Row {
   source: string | null;
   taint: string | null;
   origin: string | null;
+  provisional: number;
   valid_from?: string;
   valid_to?: string | null;
 }
@@ -205,6 +211,7 @@ const visible = (rows: Row[]): Visible[] =>
     source: r.source ?? '',
     ...(r.taint === null ? {} : { taint: r.taint }),
     origin: r.origin,
+    ...(r.provisional === 1 ? { provisional: true } : {}),
     ...(r.valid_from === undefined ? {} : { valid: { from: r.valid_from, to: r.valid_to ?? null } }),
   }));
 

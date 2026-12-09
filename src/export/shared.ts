@@ -37,8 +37,14 @@ export function sharedLines(db: DatabaseSync, tenant: string, repository: string
   const names = committers(top);
   const withheld: Record<string, number> = {};
   const lines: string[] = [];
+  // Unreviewed captures stay on this machine until promoted (#200).
+  const provisional = new Set((db.prepare('SELECT id FROM items WHERE tenant = ? AND provisional_at IS NOT NULL').all(tenant) as { id: string }[]).map((r) => r.id));
   for (const { row, evidence } of read(db, tenant, repository)) {
     if (row.scope !== 'repository' || row.status !== 'active') continue;
+    if (provisional.has(row.id)) {
+      withheld['provisional'] = (withheld['provisional'] ?? 0) + 1;
+      continue;
+    }
     const anchors = (JSON.parse(row.anchors_json) as Anchor[]).map(portable);
     const sources = [...new Set(evidence.map((e) => e.source_ref))].sort();
     const why =

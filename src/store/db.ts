@@ -354,6 +354,13 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     dst TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, CHECK(src != dst), PRIMARY KEY(repository,src,dst)
   );
   CREATE INDEX IF NOT EXISTS idx_item_links_dst ON item_links(repository,dst);`,
+  // provisional captures (#200): when a captured item was stored, null once promoted or for any other item; and how many
+  // distinct sources produced it. Skipped when the columns are there, so a store rolled back by version alone still opens.
+  (db) => {
+    const cols = (db.prepare('PRAGMA table_info(items)').all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes('provisional_at')) db.exec('ALTER TABLE items ADD COLUMN provisional_at TEXT;');
+    if (!cols.includes('seen')) db.exec('ALTER TABLE items ADD COLUMN seen INTEGER NOT NULL DEFAULT 1;');
+  },
 ];
 const SECURE_DELETE = 6;
 

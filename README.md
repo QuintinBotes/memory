@@ -848,6 +848,24 @@ file is never committed or pushed.
 
 ## Automatic capture
 
+**Captured items start provisional** (#200). A captured item is active for
+`memory_search`, `memory_get` and prompt recall, and marked `[provisional]`
+where rows are listed, but it is not in the session or subagent slice, and
+`memory share` leaves it out. It becomes a lesson, with an audit event that
+says why, when a second session or source says the same thing, when an agent
+reports it helped, or when you approve or renew it. One that nothing promotes
+reads as expired 30 days after capture; nothing is deleted. Capture leaves
+out statements that record one episode rather than a lesson: a sentence that
+narrates the session ("the assistant…", "as instructed…"), or whose subject
+is a numbered PR, issue, commit or run and that states no rule.
+
+To decide many at once, `memory review --triage` groups them by repository,
+type and topic, at most 30 groups, and `memory triage <group> keep`, `drop` or
+`top=<n>` decides a group; `memory approve <id>` and `memory reject <id>`
+decide one. Items captured before provisional captures existed become
+provisional with `memory sweep --provisional` (`--dry-run` counts them first);
+items you approved, renewed, remembered or found helpful are left alone.
+
 For local extraction, install an Ollama model and configure `"capture": {"model":"ollama","localModel":"qwen2.5:0.5b","url":"http://127.0.0.1:11434"}`. Start Ollama with `OLLAMA_NO_CLOUD=1` and confirm the local capture category with `memory init --confirm`. Capture checks installed model metadata before sending text, rejects remote models and redirects, and keeps only words from a cited redacted record. Failed requests leave the records unread. The model, route and tokens appear in the capture log. Doctor shows the configured route.
 
 A synthetic smoke run used Ollama 0.40.19 and qwen2.5:0.5b. With a metadata record, an assistant question and an owner decision to store integer cents, both Claude and Codex returned the decision at L3. One statement and two evidence sources were retained, with zero unsupported statements. Foreground extraction including CLI startup took 3.2 and 3.1 seconds on the test machine. Hook dispatch took under one second. To repeat, put the same three records into each harness format and run `memory capture --foreground` with a SessionEnd hook payload on stdin.

@@ -42,6 +42,8 @@ export type AuditAction =
   | 'item_renewed'
   | 'item_pinned'
   | 'item_unpinned'
+  | 'item_promoted'
+  | 'items_made_provisional'
   | 'undone';
 
 export function recordAudit(

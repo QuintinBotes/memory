@@ -44,7 +44,7 @@ import { visibleItems } from './recall/visible.ts';
 import { DEFAULT_STANDARDS, applyPromotion, insidePath, promotions, propose as proposePromotions, rejectPromotion, renderPromotion } from './promote/promote.ts';
 import { applyEdit, edits, loadInstructions, rejectEdit, renderEdit, type Withheld } from './instructions.ts';
 import { appendInjections, injectionLock, logWithheld } from './store/injections.ts';
-import { PROPOSALS_LABEL, fence } from './render/rows.ts';
+import { PROPOSALS_LABEL, fence, safe } from './render/rows.ts';
 import { PLAN_VERSION, buildConsentPlan, covers, uncovered } from './consent/plan.ts';
 import { executePurge, previewPurge, PurgeResidueError, type PurgeScope } from './consent/purge.ts';
 import { itemLinks } from './recall/links.ts';
@@ -86,6 +86,7 @@ import { poison } from './eval/poison.ts';
 import { LAB, lab, labTasks, parseRows, verdict } from './eval/lab.ts';
 import { buildReplaySet, parseHistory } from './eval/head-to-head/replay-set.ts';
 import { headToHead, headToHeadDir, parseArms } from './eval/head-to-head/scorecard.ts';
+import { PROVISIONAL_DAYS, backlog, drop, promote, triageGroups, type TriageGroup } from './review/provisional.ts';
 
 suppressSqliteExperimentalWarning();
 
@@ -141,6 +142,12 @@ const USAGE = `usage: memory <command>
   review [--json]
       the proposals this repository's tenant and the person file hold, with evidence and the shadow gate, and under
       "Expiring soon" the active items that expire within 14 days or expired in the last 30
+  review --triage [--json]
+      the provisional captures of this repository's tenant, in at most 30 groups by repository, type and topic, with
+      the most recurred and helped of each
+  triage <group> keep|drop|top=<n> [--yes-non-interactive]
+      one decision for a group: keep promotes every item, drop rejects every item, top=<n> keeps the n most recurred
+      and drops the rest. From a terminal, unless --yes-non-interactive (put an ask rule on it)
   renew <id>...
       reset an item's reinforcement date, so its 90 days start again; support is unchanged. Undo with memory undo
   pin <id> | unpin <id>
@@ -164,6 +171,9 @@ const USAGE = `usage: memory <command>
   sweep
       the daily sweep, run now: of two active items that repeat each other, queue the newer as a supersession of the
       older in review. Applies nothing. The session start runs it at most once a day
+  sweep --provisional [--dry-run]
+      make this tenant's captured items that nobody approved, renewed or found helpful provisional, as new captures
+      are: out of the session slice, expiring 30 days from now unless promoted. --dry-run counts them per repository
   corrections
       the model pass over recorded transcripts (transcriptModel in config.json; a local Ollama with inkling-2-mini by
       default, which you install): quotes of your corrections the rules missed, kept only when verbatim, as proposals.
@@ -815,10 +825,11 @@ function openEdits(data: string, context: Context): ReturnType<typeof edits> {
 }
 
 function review(args: string[], data: string, cwd: string): void {
-  const { values } = parseArgs({ args, options: { json: { type: 'boolean' } }, strict: true, allowPositionals: false });
+  const { values } = parseArgs({ args, options: { json: { type: 'boolean' }, triage: { type: 'boolean' } }, strict: true, allowPositionals: false });
   const all: Proposal[] = [];
   const held: string[] = [];
   const context = resolveContext(cwd, setUp(data), currentConfigDir());
+  if (values.triage === true) return triageList(data, context, values.json === true);
   // For the review pane (#104): the page's data, read by a program, never shown to the model.
   if (values.json === true) return void process.stdout.write(`${JSON.stringify(reviewData(data, context, cwd))}\n`);
   for (const { file, tenant } of proposalStores(data, context)) {
@@ -906,6 +917,96 @@ function expiryCommand(args: string[], data: string, cwd: string, verb: 'renew' 
     }
     if (said === null) throw new Refusal(`no active item ${id} here; memory list and memory review list them`);
     console.log(said);
+  }
+}
+
+/** The provisional captures of this repository's tenant, grouped for one decision each (#200). */
+function triageGroupsHere(data: string, context: Context): { file: string; groups: TriageGroup[] } {
+  if (context.tenant === null) throw new Refusal(`nothing to triage: ${context.reason}`);
+  const file = tenantFile(data, context.tenant);
+  const db = openStore(file, false);
+  if (db === null) return { file, groups: [] };
+  try {
+    return { file, groups: triageGroups(db, context.tenant) };
+  } finally {
+    db.close();
+  }
+}
+
+/** `memory review --triage [--json]`. */
+function triageList(data: string, context: Context, json: boolean): void {
+  const { groups } = triageGroupsHere(data, context);
+  if (json) return void process.stdout.write(`${JSON.stringify({ groups })}\n`);
+  if (groups.length === 0) return void console.error('No provisional items to triage here.');
+  const total = groups.reduce((n, g) => n + g.ids.length, 0);
+  const body = groups
+    .map((g) => `${safe(`${g.key} ${g.repository} ${g.type} "${g.topic}"`)}: ${g.ids.length} item${g.ids.length === 1 ? '' : 's'}\n${g.sample.map((s) => `  - [${s.id}] ${safe(s.statement)}${s.seen > 1 ? ` (seen ${s.seen})` : ''}${s.helped > 0 ? ` (helped ${s.helped})` : ''}\n`).join('')}`)
+    .join('');
+  process.stdout.write(
+    `Provisional items: ${total} in ${groups.length} groups. They are searchable but kept out of the session slice, and expire ${PROVISIONAL_DAYS} days after capture unless promoted. ` +
+      'Decide a group with memory triage <group> keep, drop or top=<n> (keep the n most recurred, drop the rest); memory approve <id> keeps one.\n' +
+      fence(PROPOSALS_LABEL, body),
+  );
+}
+
+/** `memory triage <group> keep|drop|top=<n> [--yes-non-interactive]`: the owner's one decision for a group (#200). */
+function triageCommand(args: string[], data: string, cwd: string): void {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { 'yes-non-interactive': { type: 'boolean' } } });
+  const [key, verb, ...extra] = positionals;
+  const top = /^top=(\d+)$/.exec(verb ?? '');
+  if (key === undefined || extra.length > 0 || (verb !== 'keep' && verb !== 'drop' && top === null)) throw new Refusal('usage: memory triage <group> keep|drop|top=<n> [--yes-non-interactive]', 2);
+  ownerTerminal(values['yes-non-interactive'], 'nothing was decided: triage is');
+  const context = resolveContext(cwd, setUp(data), currentConfigDir());
+  const { file, groups } = triageGroupsHere(data, context);
+  const group = groups.find((g) => g.key === key);
+  if (group === undefined) throw new Refusal(`no group ${key} here; memory review --triage lists them`);
+  // The most recurred and helped first, as the list shows them.
+  const ranked = triageRanked(file, group.ids);
+  const keep = verb === 'keep' ? ranked : verb === 'drop' ? [] : ranked.slice(0, Number(top![1]));
+  const db = openStore(file, false)!;
+  try {
+    let kept = 0;
+    let dropped = 0;
+    for (const id of ranked) {
+      if (keep.includes(id)) kept += promote(db, id, 'triage') ? 1 : 0;
+      else dropped += drop(db, id, `dropped in triage (${group.topic})`) ? 1 : 0;
+    }
+    console.log(`${key}: kept ${kept}, dropped ${dropped}`);
+  } finally {
+    db.close();
+  }
+}
+
+function triageRanked(file: string, ids: string[]): string[] {
+  const db = openStore(file, false)!;
+  try {
+    const rows = db.prepare(`SELECT id, seen, helped FROM items WHERE id IN (${ids.map(() => '?').join(', ')})`).all(...ids) as { id: string; seen: number; helped: number }[];
+    return rows.sort((a, b) => b.seen - a.seen || b.helped - a.helped || (a.id < b.id ? -1 : 1)).map((r) => r.id);
+  } finally {
+    db.close();
+  }
+}
+
+/** `memory sweep --provisional [--dry-run]`: the backlog step of #200, for this repository's tenant. */
+function provisionalSweep(args: string[], data: string, cwd: string): void {
+  const { values } = parseArgs({ args, options: { provisional: { type: 'boolean' }, 'dry-run': { type: 'boolean' } }, strict: true, allowPositionals: false });
+  if (values.provisional !== true) throw new Refusal('usage: memory sweep [--provisional [--dry-run]]', 2);
+  const context = resolveContext(cwd, setUp(data), currentConfigDir());
+  if (context.tenant === null) throw new Refusal(`nothing to sweep: ${context.reason}`);
+  const db = openStore(tenantFile(data, context.tenant), false);
+  if (db === null) return void console.error('No store for this tenant yet.');
+  try {
+    const dryRun = values['dry-run'] === true;
+    const found = backlog(db, context.tenant, dryRun);
+    const total = [...found.values()].reduce((n, ids) => n + ids.length, 0);
+    for (const [repository, ids] of found) console.log(`${repository}: ${ids.length}`);
+    console.log(
+      dryRun
+        ? `${total} captured item${total === 1 ? '' : 's'} would become provisional; nothing was changed`
+        : `${total} captured item${total === 1 ? '' : 's'} are provisional now: out of the session slice, expiring in ${PROVISIONAL_DAYS} days unless promoted; memory review --triage groups them`,
+    );
+  } finally {
+    db.close();
   }
 }
 
@@ -1827,7 +1928,9 @@ async function main(argv: string[]): Promise<void> {
     case 'share':
       return shareCommand(rest, data, process.cwd());
     case 'sweep':
-      return sweepCommand(data, process.cwd(), false);
+      return rest.length > 0 ? provisionalSweep(rest, data, process.cwd()) : sweepCommand(data, process.cwd(), false);
+    case 'triage':
+      return triageCommand(rest, data, process.cwd());
     case 'corrections':
       return correctionsCommand(data, process.cwd());
     case 'model-client':

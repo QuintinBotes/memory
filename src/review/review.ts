@@ -12,6 +12,7 @@ import { recordAudit } from '../store/audit.ts';
 import { inTransaction } from '../store/transaction.ts';
 import { openStore } from '../store/db.ts';
 import { personFile, tenantFile } from '../store/paths.ts';
+import { drop, promote } from './provisional.ts';
 
 /**
  * The owner's review of proposals. Approve and reject are terminal commands
@@ -200,6 +201,17 @@ export async function decideById(
       db.close();
     }
   }
+  // Not a proposal: a provisional capture, which approve promotes and reject drops (#200).
+  for (const { file } of proposalStores(data, context)) {
+    const db = openStore(file, false);
+    if (db === null) continue;
+    try {
+      if (decision === 'approve' && promote(db, id, 'approved')) return `approved ${id}: it is no longer provisional, so the session slice may show it`;
+      if (decision === 'reject' && drop(db, id, reason === '' ? null : reason)) return `rejected ${id}; the same statement will not be captured as new again`;
+    } finally {
+      db.close();
+    }
+  }
   return null;
 }
 
@@ -258,6 +270,7 @@ export function renew(db: DatabaseSync, id: string): string | null {
     if (row === undefined) return null;
     const at = new Date().toISOString();
     db.prepare('UPDATE items SET reinforced_at = ? WHERE id = ?').run(at, id);
+    promote(db, id, 'renewed');
     return recordAudit(db, 'item_renewed', { type: 'item', id }, { was: row.reinforced_at, at });
   });
 }

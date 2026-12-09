@@ -4,6 +4,7 @@ import { visibleText } from './codefree.ts';
 import { cleanTaint, insertItem, knownItem, organisationKey, sha256, statementKey, type Anchor, type NewItem, type Visible } from './items.ts';
 import { recordAudit } from './store/audit.ts';
 import { inTransaction } from './store/transaction.ts';
+import { RECURRED, promote } from './review/provisional.ts';
 
 /**
  * What happens when a statement arrives: a repeat becomes evidence on the item
@@ -79,7 +80,8 @@ function place(db: DatabaseSync, c: NewItem, key: string, write: () => Stored): 
 /** A tombstone, or a stale or superseded item, already settles this statement: it is not proposed again. */
 function priorDecision(db: DatabaseSync, c: NewItem): Stored | undefined {
   const was = knownItem(db, c);
-  if (c.status !== 'active' && was !== undefined && (was.status === 'rejected' || was.status === 'expired')) return { kind: 'rejected', id: was.id };
+  // Only the owner's own remember overrides a tombstone; a provisional capture is active but not the owner's (#200).
+  if ((c.status !== 'active' || c.provisional === true) && was !== undefined && (was.status === 'rejected' || was.status === 'expired')) return { kind: 'rejected', id: was.id };
   // Stale and superseded items keep their statement: it is not proposed again either.
   if (was !== undefined && !['active', 'proposed', 'rejected', 'expired'].includes(was.status)) return { kind: 'known', id: was.id };
   return undefined;
@@ -164,8 +166,11 @@ function mergeEvidence(db: DatabaseSync, id: string, c: NewItem): Stored {
       `INSERT INTO evidence (id, item_id, source_ref, author_role, quote_hash, captured_at, extractor, taint)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(evidenceId, id, c.source, trust, sha256(c.statement), c.evidenceAt ?? new Date().toISOString(), c.extractor ?? 'deterministic', cleanTaint(c.taint));
-    db.prepare('UPDATE items SET support = support + ? WHERE id = ?').run(delta, id);
+    db.prepare('UPDATE items SET support = support + ?, seen = seen + 1 WHERE id = ?').run(delta, id);
     const audit = recordAudit(db, 'evidence_merged', { type: 'item', id }, { evidenceId, supportDelta: delta, trust });
+    // A second source saying the same thing makes a provisional capture a lesson (#200).
+    const { seen } = db.prepare('SELECT seen FROM items WHERE id = ?').get(id) as { seen: number };
+    if (seen >= RECURRED) promote(db, id, 'recurred');
     const { support } = db.prepare('SELECT support FROM items WHERE id = ?').get(id) as { support: number };
     return { kind: 'merged', id, audit, support };
   });

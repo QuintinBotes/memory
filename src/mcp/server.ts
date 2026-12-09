@@ -24,6 +24,7 @@ import { estimate } from '../slice.ts';
 import { recordAudit } from '../store/audit.ts';
 import { openStore } from '../store/db.ts';
 import { personFile, tenantFile } from '../store/paths.ts';
+import { promote } from '../review/provisional.ts';
 
 /**
  * Memory's MCP server: newline-delimited JSON-RPC over stdio, five tools.
@@ -429,6 +430,8 @@ function feedback(args: Args, data: string, context: Context, cwd: string): stri
         .prepare(`UPDATE items SET ${change} WHERE id = ? AND ${store.where} AND status = 'active' AND valid_to IS NULL AND NOT ${READS_EXPIRED}`)
         .run(...(signal === 'helped' ? [new Date().toISOString()] : []), id, ...store.params);
       if (changes === 1) recordAudit(db, 'feedback', { type: 'item', id }, { signal });
+      // An agent found it useful: a provisional capture is now a lesson (#200).
+      if (changes === 1 && signal === 'helped') promote(db, id, 'helped');
       db.exec('COMMIT');
       if (changes !== 1) return undefined;
       return signal === 'stale'

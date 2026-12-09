@@ -963,10 +963,10 @@ function isNegated(text5, index) {
   const before = text5.slice(0, index);
   let clauseStart = -1;
   for (const mark of [".", ";", ":", "!", "?", "\n", ","]) clauseStart = Math.max(clauseStart, before.lastIndexOf(mark));
-  const words4 = before.slice(clauseStart + 1).toLowerCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}']+|[^\p{L}']+$/gu, "")).filter(Boolean).slice(-NEGATION_REACH);
-  for (let i = words4.length - 1; i >= 0; i--) {
-    if (isNegation(words4[i], words4[i - 1])) return true;
-    if (!NEGATION_FILLER.has(words4[i])) return false;
+  const words5 = before.slice(clauseStart + 1).toLowerCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}']+|[^\p{L}']+$/gu, "")).filter(Boolean).slice(-NEGATION_REACH);
+  for (let i = words5.length - 1; i >= 0; i--) {
+    if (isNegation(words5[i], words5[i - 1])) return true;
+    if (!NEGATION_FILLER.has(words5[i])) return false;
   }
   return false;
 }
@@ -991,9 +991,130 @@ var authorityViolations = (text5) => authorityMatches(text5).map((f) => f.id);
 
 // src/recall/rank.ts
 import { posix } from "node:path";
+
+// src/store/transaction.ts
+var inside2 = /* @__PURE__ */ new WeakSet();
+function inTransaction(db, work) {
+  if (inside2.has(db)) return work();
+  db.exec("BEGIN IMMEDIATE");
+  inside2.add(db);
+  try {
+    const result = work();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  } finally {
+    inside2.delete(db);
+  }
+}
+
+// src/store/audit.ts
+import { randomUUID } from "node:crypto";
+function recordAudit(db, action, subject2, metadata = {}) {
+  const id = randomUUID();
+  db.prepare(
+    `INSERT INTO audit_events (audit_id, action, subject_type, subject_id, metadata_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(id, action, subject2?.type ?? null, subject2?.id ?? null, JSON.stringify(metadata), (/* @__PURE__ */ new Date()).toISOString());
+  return id;
+}
+
+// src/review/provisional.ts
+var PROVISIONAL_DAYS = 30;
+var RECURRED = 2;
+function promote(db, id, by) {
+  const { changes } = db.prepare("UPDATE items SET provisional_at = NULL WHERE id = ? AND provisional_at IS NOT NULL AND status = 'active'").run(id);
+  if (changes === 1) recordAudit(db, "item_promoted", { type: "item", id }, { by });
+  return changes === 1;
+}
+function drop(db, id, reason) {
+  return inTransaction(db, () => {
+    const { changes } = db.prepare("UPDATE items SET status = 'rejected', valid_to = ?, status_reason = ?, provisional_at = NULL WHERE id = ? AND provisional_at IS NOT NULL AND status = 'active'").run((/* @__PURE__ */ new Date()).toISOString(), reason ?? "dropped while provisional", id);
+    if (changes === 1) recordAudit(db, "proposal_rejected", { type: "item", id }, { decision: "reject", provisional: true });
+    return changes === 1;
+  });
+}
+var RULE = /\b(always|never|must|should|every|any|all|only|don't|do not|avoid|prefer|because|so that|unless|whenever)\b/i;
+var NAMES_EPISODE = /(#\d+|\b[0-9a-f]{7,40}\b|\b(this|that|the current|today's) (session|run|turn|conversation)\b)/i;
+var NARRATES = /^(the (assistant|user|owner|agent|subagent)|as instructed|i |we (just|then))\b/i;
+function episodic(statement) {
+  if (NARRATES.test(statement.trim())) return true;
+  return NAMES_EPISODE.test(statement) && !RULE.test(statement);
+}
+var STOP = new Set("the a an and or of to in on for with is are was were be by as at it its this that from not no so when then than into only also can will would should must does do did has have had which who what where after before over under more most less any all each every per via but if".split(" "));
+var words = (s) => [...new Set(s.toLowerCase().match(/[\p{L}\p{N}_]{4,}/gu) ?? [])].filter((w) => !STOP.has(w));
+var MAX_GROUPS = 30;
+function triageGroups(db, tenant) {
+  const rows = db.prepare(
+    `SELECT id, scope_key, type, statement, seen, helped FROM items
+       WHERE tenant = ? AND status = 'active' AND valid_to IS NULL AND provisional_at IS NOT NULL ORDER BY id`
+  ).all(tenant);
+  const buckets = /* @__PURE__ */ new Map();
+  for (const r of rows) buckets.set(`${r.scope_key}\0${r.type}`, [...buckets.get(`${r.scope_key}\0${r.type}`) ?? [], r]);
+  let groups = [];
+  for (const [bucket, members] of buckets) {
+    const [repository, type] = bucket.split("\0");
+    const df = /* @__PURE__ */ new Map();
+    for (const m of members) for (const w of words(m.statement)) df.set(w, (df.get(w) ?? 0) + 1);
+    const byTopic = /* @__PURE__ */ new Map();
+    for (const m of members) {
+      const usable = words(m.statement).filter((w) => members.length < 4 || df.get(w) * 2 <= members.length);
+      const topic = usable.sort((a, b) => df.get(b) - df.get(a) || (a < b ? -1 : 1))[0] ?? "other";
+      byTopic.set(topic, [...byTopic.get(topic) ?? [], m]);
+    }
+    for (const [topic, list2] of byTopic) groups.push({ repository, type, topic, rows: list2 });
+  }
+  const order = (a, b) => b.rows.length - a.rows.length || (`${a.repository} ${a.type} ${a.topic}` < `${b.repository} ${b.type} ${b.topic}` ? -1 : 1);
+  groups.sort(order);
+  for (; ; ) {
+    if (groups.length <= MAX_GROUPS) break;
+    const smallest = [...groups].reverse().find((g) => g.topic !== "other");
+    if (smallest === void 0) break;
+    const home = groups.find((g) => g !== smallest && g.repository === smallest.repository && g.type === smallest.type && g.topic === "other");
+    if (home !== void 0) {
+      home.rows.push(...smallest.rows);
+      groups.splice(groups.indexOf(smallest), 1);
+    } else smallest.topic = "other";
+    groups.sort(order);
+  }
+  return groups.map((g, i) => ({
+    key: `g${i + 1}`,
+    repository: g.repository,
+    type: g.type,
+    topic: g.topic,
+    ids: g.rows.map((r) => r.id).sort(),
+    sample: [...g.rows].sort((a, b) => b.seen - a.seen || b.helped - a.helped || (a.id < b.id ? -1 : 1)).slice(0, 3).map(({ id, statement, seen, helped }) => ({ id, statement, seen, helped }))
+  }));
+}
+function backlog(db, tenant, dryRun) {
+  const rows = db.prepare(
+    `SELECT id, scope_key FROM items
+       WHERE tenant = ? AND status = 'active' AND valid_to IS NULL AND provisional_at IS NULL AND pinned_at IS NULL
+         AND origin_trust = 'agent' AND helped = 0
+         AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND (e.author_role = 'owner' OR e.source_ref NOT LIKE 'capture:%'))
+         AND NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.subject_id = items.id AND a.action IN ('proposal_approved', 'item_promoted', 'item_renewed'))
+       ORDER BY scope_key, id`
+  ).all(tenant);
+  const out = /* @__PURE__ */ new Map();
+  for (const r of rows) out.set(r.scope_key, [...out.get(r.scope_key) ?? [], r.id]);
+  if (!dryRun && rows.length > 0) {
+    inTransaction(db, () => {
+      const at3 = (/* @__PURE__ */ new Date()).toISOString();
+      const mark = db.prepare("UPDATE items SET provisional_at = ? WHERE id = ? AND provisional_at IS NULL");
+      for (const r of rows) mark.run(at3, r.id);
+      recordAudit(db, "items_made_provisional", null, { count: rows.length });
+    });
+  }
+  return out;
+}
+
+// src/recall/rank.ts
 var CONFIDENCE = { base: 1, halfLifeDays: 90, low: 0.4, high: 0.7 };
 var EXPIRY_DAYS = 90;
-var READS_EXPIRED = `(pinned_at IS NULL AND coalesce(reinforced_at, valid_from) < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${EXPIRY_DAYS} days'))`;
+var READS_EXPIRED = `((pinned_at IS NULL AND coalesce(reinforced_at, valid_from) < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${EXPIRY_DAYS} days'))
+  OR (provisional_at IS NOT NULL AND provisional_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${PROVISIONAL_DAYS} days')))`;
 function confidence(item, now = Date.now()) {
   const age = Math.max(0, (now - Date.parse(item.reinforced)) / 864e5);
   return Math.min(1, CONFIDENCE.base * 0.5 ** (age / CONFIDENCE.halfLifeDays) * 1.1 ** item.helped * 0.8 ** item.wrong);
@@ -1115,35 +1236,6 @@ function searchTerms(text5, max = 32) {
   return out;
 }
 
-// src/store/audit.ts
-import { randomUUID } from "node:crypto";
-function recordAudit(db, action, subject2, metadata = {}) {
-  const id = randomUUID();
-  db.prepare(
-    `INSERT INTO audit_events (audit_id, action, subject_type, subject_id, metadata_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(id, action, subject2?.type ?? null, subject2?.id ?? null, JSON.stringify(metadata), (/* @__PURE__ */ new Date()).toISOString());
-  return id;
-}
-
-// src/store/transaction.ts
-var inside2 = /* @__PURE__ */ new WeakSet();
-function inTransaction(db, work) {
-  if (inside2.has(db)) return work();
-  db.exec("BEGIN IMMEDIATE");
-  inside2.add(db);
-  try {
-    const result = work();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  } finally {
-    inside2.delete(db);
-  }
-}
-
 // src/items.ts
 var SCOPES = ["repository", "organisation", "person", "global"];
 var TYPES = ["preference", "convention", "decision", "hazard", "precedent", "failure-pattern", "repair-recipe", "open_question", "toolset"];
@@ -1168,8 +1260,8 @@ function insertItem(db, item) {
   inTransaction(db, () => {
     db.prepare(
       `INSERT INTO items (id, tenant, scope, scope_key, type, statement, statement_key, rationale, status, status_reason,
-         authority, origin_trust, quarantine, anchors_json, valid_from, valid_to, created_at, supersedes, origin_repository)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'advisory', ?, ?, ?, ?, ?, ?, ?, ?)`
+         authority, origin_trust, quarantine, anchors_json, valid_from, valid_to, created_at, supersedes, origin_repository, provisional_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'advisory', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       item.tenant,
@@ -1188,7 +1280,8 @@ function insertItem(db, item) {
       item.validTo ?? null,
       now,
       item.supersedes ?? null,
-      item.originRepository !== void 0 ? item.originRepository : item.scope === "repository" ? item.scopeKey : null
+      item.originRepository !== void 0 ? item.originRepository : item.scope === "repository" ? item.scopeKey : null,
+      item.provisional === true && (item.status ?? "active") === "active" ? now : null
     );
     db.prepare(
       `INSERT INTO evidence (id, item_id, source_ref, author_role, quote_hash, captured_at, extractor, taint)
@@ -1203,7 +1296,7 @@ var COLUMNS = `SELECT id, scope, type, statement, support, helped, wrong, contra
   coalesce(reinforced_at, valid_from) AS reinforced, anchors_json,
   (SELECT source_ref FROM evidence e WHERE e.item_id = items.id ORDER BY captured_at, id LIMIT 1) AS source,
   (SELECT group_concat(DISTINCT taint) FROM evidence e WHERE e.item_id = items.id AND taint IS NOT NULL) AS taint,
-  origin_repository AS origin`;
+  origin_repository AS origin, provisional_at IS NOT NULL AS provisional`;
 var SELECT = `${COLUMNS} FROM items WHERE status = 'active' AND valid_to IS NULL AND NOT ${READS_EXPIRED}`;
 function versions(asOf) {
   if (asOf === void 0) return { select: SELECT, at: [] };
@@ -1228,6 +1321,7 @@ var visible = (rows) => rows.map((r) => ({
   source: r.source ?? "",
   ...r.taint === null ? {} : { taint: r.taint },
   origin: r.origin,
+  ...r.provisional === 1 ? { provisional: true } : {},
   ...r.valid_from === void 0 ? {} : { valid: { from: r.valid_from, to: r.valid_to ?? null } }
 }));
 var TENANT_SCOPE = "tenant = ? AND ((scope = 'repository' AND scope_key = ?) OR (scope = 'organisation' AND scope_key = ?))";
@@ -1363,7 +1457,8 @@ function row(item) {
   const anchors = item.anchors.map((a) => a.symbol ?? (a.start === void 0 ? a.path : `${a.path}:${a.start}-${a.end ?? a.start}`)).join(", ");
   const source = item.source !== "" && item.source !== "remember" ? ` ${item.source}` : "";
   const taint = item.taint === void 0 ? "" : ` [tainted: ${taintList(item.taint)}]`;
-  return safe(`- [${item.id}] ${item.type}: ${item.statement}${anchors ? ` (${anchors})` : ""}${source}${taint}`) + "\n";
+  const provisional = item.provisional === true ? " [provisional]" : "";
+  return safe(`- [${item.id}] ${item.type}: ${item.statement}${anchors ? ` (${anchors})` : ""}${source}${taint}${provisional}`) + "\n";
 }
 function compose(rows, more, anchored2) {
   const note = anchored2 > 0 ? `+${anchored2} anchored to code: shown when you read or edit it
@@ -1384,7 +1479,8 @@ function chooseSlice(items, budget, anchored2 = 0) {
   if (chosen.length === 0 && anchored2 === 0 || estimate(text5) > budget) return { text: "", shown: [] };
   return { text: text5, shown: chosen.map((j) => ranked[j]) };
 }
-function sessionSlice(items, budget, pointOfAction2) {
+function sessionSlice(all, budget, pointOfAction2) {
+  const items = all.filter((i) => i.provisional !== true);
   if (!pointOfAction2) return chooseSlice(items, budget);
   const unanchored = items.filter((i) => i.anchors.length === 0);
   return chooseSlice(unanchored, budget, items.length - unanchored.length);
@@ -2131,7 +2227,7 @@ function automationRefusal(config, env = process.env, transcript) {
 import { randomBytes as randomBytes2 } from "node:crypto";
 var REPEAT = 0.8;
 var CONFLICT = 0.5;
-var words = (text5) => new Set(visibleText(text5).toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []);
+var words2 = (text5) => new Set(visibleText(text5).toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []);
 function similarity(a, b) {
   let shared = 0;
   for (const w of a) if (b.has(w)) shared++;
@@ -2140,7 +2236,7 @@ function similarity(a, b) {
 }
 var numberKey = (s) => [...s].filter((w) => /\d/.test(w)).sort().join(" ");
 var sameNumbers = (a, b) => numberKey(a) === numberKey(b);
-var repeats = (a, b) => statementKey(a) === statementKey(b) || similarity(words(a), words(b)) >= REPEAT && sameNumbers(words(a), words(b));
+var repeats = (a, b) => statementKey(a) === statementKey(b) || similarity(words2(a), words2(b)) >= REPEAT && sameNumbers(words2(a), words2(b));
 var anchorsOverlap = (a, b) => a.length === 0 || b.length === 0 || a.some((x) => b.some((y) => x.path === y.path));
 function place(db, c, key2, write) {
   return inTransaction(db, () => {
@@ -2156,7 +2252,7 @@ function place(db, c, key2, write) {
 }
 function priorDecision(db, c) {
   const was = knownItem(db, c);
-  if (c.status !== "active" && was !== void 0 && (was.status === "rejected" || was.status === "expired")) return { kind: "rejected", id: was.id };
+  if ((c.status !== "active" || c.provisional === true) && was !== void 0 && (was.status === "rejected" || was.status === "expired")) return { kind: "rejected", id: was.id };
   if (was !== void 0 && !["active", "proposed", "rejected", "expired"].includes(was.status)) return { kind: "known", id: was.id };
   return void 0;
 }
@@ -2166,8 +2262,8 @@ function rewordedSibling(db, c) {
          AND (status = 'rejected' OR (status = 'proposed' AND quarantine IS NOT NULL))
          AND EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.source_ref = ?) ORDER BY created_at, id`
   ).all(c.tenant, c.scope, c.scopeKey, c.source);
-  const mine = words(c.statement);
-  return rows.find((r) => similarity(mine, words(r.statement)) >= CONFLICT)?.id;
+  const mine = words2(c.statement);
+  return rows.find((r) => similarity(mine, words2(r.statement)) >= CONFLICT)?.id;
 }
 function addItem(db, c) {
   const blocked = priorDecision(db, c);
@@ -2177,7 +2273,7 @@ function addItem(db, c) {
     if (rewords !== void 0) c = { ...c, rewords };
   }
   const key2 = statementKey(c.statement);
-  const mine = words(c.statement);
+  const mine = words2(c.statement);
   const rows = db.prepare(
     `SELECT id, status, scope, scope_key, statement, statement_key, type, anchors_json FROM items
        WHERE tenant = ? AND status IN ('active', 'proposed') AND statement != ''
@@ -2190,7 +2286,7 @@ function addItem(db, c) {
     if (!anchorsOverlap(c.anchors, JSON.parse(r.anchors_json))) continue;
     if (r.statement_key === key2) return mergeEvidence(db, r.id, c);
     if (r.type !== c.type || c.exactOnly === true) continue;
-    const theirs = words(r.statement);
+    const theirs = words2(r.statement);
     const sim = similarity(mine, theirs);
     if (sim >= REPEAT && sameNumbers(mine, theirs)) return mergeEvidence(db, r.id, c);
     if (sim >= CONFLICT && r.status === "active" && r.scope === c.scope && r.scope_key === c.scopeKey && sim > (conflict2?.sim ?? 0)) conflict2 = { row: r, sim };
@@ -2220,8 +2316,10 @@ function mergeEvidence(db, id, c) {
       `INSERT INTO evidence (id, item_id, source_ref, author_role, quote_hash, captured_at, extractor, taint)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(evidenceId, id, c.source, trust, sha256(c.statement), c.evidenceAt ?? (/* @__PURE__ */ new Date()).toISOString(), c.extractor ?? "deterministic", cleanTaint(c.taint));
-    db.prepare("UPDATE items SET support = support + ? WHERE id = ?").run(delta, id);
+    db.prepare("UPDATE items SET support = support + ?, seen = seen + 1 WHERE id = ?").run(delta, id);
     const audit = recordAudit(db, "evidence_merged", { type: "item", id }, { evidenceId, supportDelta: delta, trust });
+    const { seen } = db.prepare("SELECT seen FROM items WHERE id = ?").get(id);
+    if (seen >= RECURRED) promote(db, id, "recurred");
     const { support } = db.prepare("SELECT support FROM items WHERE id = ?").get(id);
     return { kind: "merged", id, audit, support };
   });
@@ -2277,7 +2375,7 @@ function undo(db, auditId) {
 }
 var NARROWNESS = ["person", "repository", "organisation", "global"];
 function narrowerWins(items) {
-  const w = items.map((i) => words(i.statement));
+  const w = items.map((i) => words2(i.statement));
   const keys = items.map((item, i) => `${item.type}\0${numberKey(w[i])}`);
   const frequency = /* @__PURE__ */ new Map();
   for (const set of w) for (const word of set) frequency.set(word, (frequency.get(word) ?? 0) + 1);
@@ -2310,7 +2408,7 @@ function sweep(db) {
     const rows = db.prepare(
       `SELECT id, status, scope, scope_key, statement, statement_key, type, anchors_json, supersedes FROM items
            WHERE status = 'active' AND statement != '' ORDER BY created_at, id`
-    ).all().map((r) => ({ ...r, w: words(r.statement), anchors: JSON.parse(r.anchors_json) }));
+    ).all().map((r) => ({ ...r, w: words2(r.statement), anchors: JSON.parse(r.anchors_json) }));
     const taken = new Set(rows.map((r) => r.supersedes).filter((id) => id !== null));
     let proposed = 0;
     for (const [j, newer] of rows.entries()) {
@@ -2372,12 +2470,12 @@ function importsOf(text5) {
   return out;
 }
 var NEGATORS = /* @__PURE__ */ new Set(["not", "no", "never", "cannot", "without", "avoid", "optional", "skip", "unnecessary", "forbidden", "prohibited", "ignore", "disable"]);
-var STOP = new Set(
+var STOP2 = new Set(
   "a an the is are be been to of in on for and or before after every each any all this that with it we you your our at by from as when then if so do does did should must shall will can may always only also use using".split(" ")
 );
 var tokens = (text5) => (visibleText(text5).toLowerCase().replace(/n't\b/g, " not").match(/[\p{L}\p{N}_]+/gu) ?? []).map((w) => w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w);
 var negative = (text5) => tokens(text5).filter((w) => NEGATORS.has(w)).length % 2 === 1;
-var subject = (text5) => new Set(tokens(text5).filter((w) => !STOP.has(w) && !NEGATORS.has(w)));
+var subject = (text5) => new Set(tokens(text5).filter((w) => !STOP2.has(w) && !NEGATORS.has(w)));
 function sameSubject(a, b) {
   const [x, y] = [subject(a), subject(b)];
   let shared = 0;
@@ -3049,7 +3147,14 @@ var MIGRATIONS = [
     repository TEXT NOT NULL, src TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
     dst TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, CHECK(src != dst), PRIMARY KEY(repository,src,dst)
   );
-  CREATE INDEX IF NOT EXISTS idx_item_links_dst ON item_links(repository,dst);`
+  CREATE INDEX IF NOT EXISTS idx_item_links_dst ON item_links(repository,dst);`,
+  // provisional captures (#200): when a captured item was stored, null once promoted or for any other item; and how many
+  // distinct sources produced it. Skipped when the columns are there, so a store rolled back by version alone still opens.
+  (db) => {
+    const cols = db.prepare("PRAGMA table_info(items)").all().map((c) => c.name);
+    if (!cols.includes("provisional_at")) db.exec("ALTER TABLE items ADD COLUMN provisional_at TEXT;");
+    if (!cols.includes("seen")) db.exec("ALTER TABLE items ADD COLUMN seen INTEGER NOT NULL DEFAULT 1;");
+  }
 ];
 var SECURE_DELETE = 6;
 var WRITE_BUSY_MS = 5e3;
@@ -3703,9 +3808,14 @@ function keepCandidates(db, context, candidates, from2) {
   let saved = 0;
   let merged = 0;
   let queued = 0;
+  let episodes = 0;
   for (const c of candidates) {
     const statement = c.statement.replace(/\s+/g, " ").trim();
     if (refusal(statement) !== null) continue;
+    if (episodic(statement)) {
+      episodes++;
+      continue;
+    }
     const evidence = `Evidence: ${c.evidence.replace(/\s+/g, " ").trim()}`.slice(0, 200);
     const taint = typeof from2.taint === "function" ? from2.taint(c.evidence) : from2.taint;
     const item = {
@@ -3719,6 +3829,7 @@ function keepCandidates(db, context, candidates, from2) {
       anchors: [],
       source: from2.source,
       trust: "agent",
+      provisional: true,
       ...taint.length === 0 ? {} : { taint: taint.join(";") }
     };
     const status = quarantineOf({ ...item, status: "proposed" }) === null ? "active" : "proposed";
@@ -3731,7 +3842,7 @@ function keepCandidates(db, context, candidates, from2) {
       recordAudit(db, "item_captured", { type: "item", id: stored.id }, { session: from2.session, agent: from2.agent, status });
     }
   }
-  return { saved, merged, queued };
+  return { saved, merged, queued, episodic: episodes };
 }
 async function captureLocked(data, config, context, path, session, input2) {
   const canonicalPath = realpathSync3(path);
@@ -3779,11 +3890,11 @@ async function captureLocked(data, config, context, path, session, input2) {
   } finally {
     db.close();
   }
-  const { saved, merged, queued } = kept;
+  const { saved, merged, queued, episodic: episodes } = kept;
   const usage2 = model.usage ?? { input: 0, output: 0 };
-  summarise(data, { session, agent, model: settings.model === "haiku" ? settings.apiModel : settings.model === "ollama" ? settings.localModel : settings.model, inputTokens: usage2.input, outputTokens: usage2.output, via: model.via, candidates: candidates.length, saved, merged });
+  summarise(data, { session, agent, model: settings.model === "haiku" ? settings.apiModel : settings.model === "ollama" ? settings.localModel : settings.model, inputTokens: usage2.input, outputTokens: usage2.output, via: model.via, candidates: candidates.length, saved, merged, episodic: episodes });
   commitWatermark(data, session, complete);
-  return `captured ${saved} (${queued} quarantined), merged ${merged} as evidence`;
+  return `captured ${saved} (${queued} quarantined), merged ${merged} as evidence, left out ${episodes} as one session's notes`;
 }
 function excerpt(lines2, first2, last) {
   return lines2.slice(first2 - 1, last).filter(Boolean).map((line2) => scrub(line2).slice(0, 1200));
@@ -4534,6 +4645,7 @@ function feedback(args, data, context, cwd) {
     try {
       const { changes } = db.prepare(`UPDATE items SET ${change} WHERE id = ? AND ${store.where} AND status = 'active' AND valid_to IS NULL AND NOT ${READS_EXPIRED}`).run(...signal === "helped" ? [(/* @__PURE__ */ new Date()).toISOString()] : [], id, ...store.params);
       if (changes === 1) recordAudit(db, "feedback", { type: "item", id }, { signal });
+      if (changes === 1 && signal === "helped") promote(db, id, "helped");
       db.exec("COMMIT");
       if (changes !== 1) return void 0;
       return signal === "stale" ? `recorded stale for ${id}; nothing at HEAD shows it stale, so it stays active and the owner sees your report in memory review` : `recorded ${signal} for ${id}`;
@@ -4743,6 +4855,16 @@ async function decideById(data, config, context, id, decision, options) {
       db.close();
     }
   }
+  for (const { file } of proposalStores(data, context)) {
+    const db = openStore(file, false);
+    if (db === null) continue;
+    try {
+      if (decision === "approve" && promote(db, id, "approved")) return `approved ${id}: it is no longer provisional, so the session slice may show it`;
+      if (decision === "reject" && drop(db, id, reason === "" ? null : reason)) return `rejected ${id}; the same statement will not be captured as new again`;
+    } finally {
+      db.close();
+    }
+  }
   return null;
 }
 var isPendingSupersession = (p) => p.status === "active" && p.stale_reports === 0 && p.older !== null;
@@ -4770,6 +4892,7 @@ function renew(db, id) {
     if (row4 === void 0) return null;
     const at3 = (/* @__PURE__ */ new Date()).toISOString();
     db.prepare("UPDATE items SET reinforced_at = ? WHERE id = ?").run(at3, id);
+    promote(db, id, "renewed");
     return recordAudit(db, "item_renewed", { type: "item", id }, { was: row4.reinforced_at, at: at3 });
   });
 }
@@ -6056,8 +6179,13 @@ function sharedLines(db, tenant, repository, top) {
   const names = committers(top);
   const withheld = {};
   const lines2 = [];
+  const provisional = new Set(db.prepare("SELECT id FROM items WHERE tenant = ? AND provisional_at IS NOT NULL").all(tenant).map((r) => r.id));
   for (const { row: row4, evidence } of read(db, tenant, repository)) {
     if (row4.scope !== "repository" || row4.status !== "active") continue;
+    if (provisional.has(row4.id)) {
+      withheld["provisional"] = (withheld["provisional"] ?? 0) + 1;
+      continue;
+    }
     const anchors = JSON.parse(row4.anchors_json).map(portable);
     const sources = [...new Set(evidence.map((e) => e.source_ref))].sort();
     const why = row4.quarantine !== null ? "quarantined" : [row4.statement, ...sources].map((t) => lineRefusal(t, top, names)).find((r) => r !== null) ?? anchors.flatMap((a) => [a.path, ...a.symbol === void 0 ? [] : [a.symbol]]).map((t) => refusal(t)).find((r) => r !== null) ?? null;
@@ -6994,9 +7122,9 @@ var str3 = (v) => typeof v === "string" && v !== "" ? v : void 0;
 var PLACEHOLDER = /<(?:path|tmp|time|dur|hex|uuid|n|repo|port)>/g;
 var COMMON = /* @__PURE__ */ new Set(["error", "failed", "fail", "warning", "exit", "code"]);
 var MIN_SIGNATURE_WORDS = 2;
-var words2 = (line2) => [...new Set(line2.normalize("NFC").replace(PLACEHOLDER, " ").toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter((w) => w !== ""))];
+var words3 = (line2) => [...new Set(line2.normalize("NFC").replace(PLACEHOLDER, " ").toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter((w) => w !== ""))];
 var SIGNATURE_END = " => ";
-var signatureWords = (statement) => words2(normalizeLine(statement.split(SIGNATURE_END)[0]));
+var signatureWords = (statement) => words3(normalizeLine(statement.split(SIGNATURE_END)[0]));
 var weakSignature = (statement) => signatureWords(statement).filter((w) => !COMMON.has(w)).length < MIN_SIGNATURE_WORDS;
 var matches = (statement, lines2, all) => {
   const mine = signatureWords(statement);
@@ -7024,7 +7152,7 @@ function failureRecall(data, input2, log, event = "PostToolUseFailure") {
   if (context.tenant === null || context.repository === null || context.owner === null) return "";
   const code = /^Exit code (\d+)/.exec(error)?.[1];
   const { fingerprint } = fingerprintFailure(error, code === void 0 ? null : Number(code));
-  const lines2 = errorLines(error).map((l) => new Set(words2(l)));
+  const lines2 = errorLines(error).map((l) => new Set(words3(l)));
   const all = new Set(lines2.flatMap((l) => [...l]));
   const session = str3(input2["session_id"]) ?? "unknown";
   const agent = str3(input2["agent_id"]) ?? MAIN_AGENT;
@@ -7141,13 +7269,13 @@ var git2 = (cwd, ...args) => {
 };
 var SUBCOMMANDS = /* @__PURE__ */ new Set(["npm", "pnpm", "yarn", "bun", "npx", "cargo", "go", "dotnet", "make", "gradle", "mvn", "pip", "poetry", "uv", "pytest", "tsc", "node", "docker"]);
 function safeCommand(command) {
-  const words4 = command.trim().split(/\s+/).filter(Boolean);
-  while (words4[0] !== void 0 && /^[A-Za-z_]\w*=/.test(words4[0])) words4.shift();
-  const program = words4.shift()?.split("/").pop() ?? "";
+  const words5 = command.trim().split(/\s+/).filter(Boolean);
+  while (words5[0] !== void 0 && /^[A-Za-z_]\w*=/.test(words5[0])) words5.shift();
+  const program = words5.shift()?.split("/").pop() ?? "";
   if (!/^[\w.+-]{1,40}$/.test(program)) return "";
   const out = [program];
   if (SUBCOMMANDS.has(program)) {
-    for (const w of words4.slice(0, 2)) {
+    for (const w of words5.slice(0, 2)) {
       if (!/^[a-z][a-z0-9:_-]{0,20}$/i.test(w)) break;
       out.push(w);
     }
@@ -7374,9 +7502,9 @@ function captureCi(data, config, cwd, limit = 100) {
 var SEED_LIMIT = 20;
 var MAX_ANCHORS = 10;
 var REASON = /\b(?:because|so that)\b/i;
-var RULE = /\b(?:must|never)\b(?!-)/i;
+var RULE2 = /\b(?:must|never)\b(?!-)/i;
 var STORY = /^(?:fix|fixed|fixes)\b|\b(?:was|were|had|did|could|would)\b[^]*\b(?:must|never)\b|(?<!\b(?:is|are|be|been)\s)\bnever\s+\w+ed\b/i;
-var cue = (s) => REASON.test(s) || RULE.test(s) && !STORY.test(s.replace(PREFIX, ""));
+var cue = (s) => REASON.test(s) || RULE2.test(s) && !STORY.test(s.replace(PREFIX, ""));
 var DOC = /(?:^|\/)(?:CHANGELOG|README)[^/]*$|^docs\/|\.md$/i;
 var BOT = /\[bot\]|^(?:dependabot|renovate|github-actions)\b/i;
 var PREFIX = /^\w+(?:\([^)]*\))?!?:\s+/;
@@ -7446,11 +7574,11 @@ function seedCandidates(cwd, since) {
   }
   return out;
 }
-var words3 = (text5) => text5.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+var words4 = (text5) => text5.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 function keepRewrite(c, rewrite) {
-  const own = new Set(words3(c.message));
+  const own = new Set(words4(c.message));
   const t = rewrite.replace(/\s+/g, " ").trim();
-  return t !== "" && words3(t).every((w) => own.has(w)) && refusal(t) === null ? t : c.statement;
+  return t !== "" && words4(t).every((w) => own.has(w)) && refusal(t) === null ? t : c.statement;
 }
 var sourceOf = (c) => `commit:${c.sha}`;
 function seed(db, repo, candidates, rewrite) {
@@ -8844,8 +8972,8 @@ ${s.key}`)).filter((m) => m !== void 0);
   };
 }
 var sharesNoWord = (question, text5) => {
-  const words4 = new Set(searchTerms(text5, Infinity));
-  return !searchTerms(question, Infinity).some((w) => words4.has(w));
+  const words5 = new Set(searchTerms(text5, Infinity));
+  return !searchTerms(question, Infinity).some((w) => words5.has(w));
 };
 
 // src/eval/head-to-head/scorecard.ts
@@ -9093,6 +9221,12 @@ var USAGE = `usage: memory <command>
   review [--json]
       the proposals this repository's tenant and the person file hold, with evidence and the shadow gate, and under
       "Expiring soon" the active items that expire within 14 days or expired in the last 30
+  review --triage [--json]
+      the provisional captures of this repository's tenant, in at most 30 groups by repository, type and topic, with
+      the most recurred and helped of each
+  triage <group> keep|drop|top=<n> [--yes-non-interactive]
+      one decision for a group: keep promotes every item, drop rejects every item, top=<n> keeps the n most recurred
+      and drops the rest. From a terminal, unless --yes-non-interactive (put an ask rule on it)
   renew <id>...
       reset an item's reinforcement date, so its 90 days start again; support is unchanged. Undo with memory undo
   pin <id> | unpin <id>
@@ -9116,6 +9250,9 @@ var USAGE = `usage: memory <command>
   sweep
       the daily sweep, run now: of two active items that repeat each other, queue the newer as a supersession of the
       older in review. Applies nothing. The session start runs it at most once a day
+  sweep --provisional [--dry-run]
+      make this tenant's captured items that nobody approved, renewed or found helpful provisional, as new captures
+      are: out of the session slice, expiring 30 days from now unless promoted. --dry-run counts them per repository
   corrections
       the model pass over recorded transcripts (transcriptModel in config.json; a local Ollama with inkling-2-mini by
       default, which you install): quotes of your corrections the rules missed, kept only when verbatim, as proposals.
@@ -9719,10 +9856,11 @@ function openEdits(data, context) {
   return out;
 }
 function review(args, data, cwd) {
-  const { values } = parseArgs2({ args, options: { json: { type: "boolean" } }, strict: true, allowPositionals: false });
+  const { values } = parseArgs2({ args, options: { json: { type: "boolean" }, triage: { type: "boolean" } }, strict: true, allowPositionals: false });
   const all = [];
   const held2 = [];
   const context = resolveContext(cwd, setUp(data), currentConfigDir());
+  if (values.triage === true) return triageList(data, context, values.json === true);
   if (values.json === true) return void process.stdout.write(`${JSON.stringify(reviewData(data, context, cwd))}
 `);
   for (const { file, tenant } of proposalStores(data, context)) {
@@ -9803,6 +9941,84 @@ function expiryCommand(args, data, cwd, verb) {
     }
     if (said2 === null) throw new Refusal(`no active item ${id} here; memory list and memory review list them`);
     console.log(said2);
+  }
+}
+function triageGroupsHere(data, context) {
+  if (context.tenant === null) throw new Refusal(`nothing to triage: ${context.reason}`);
+  const file = tenantFile(data, context.tenant);
+  const db = openStore(file, false);
+  if (db === null) return { file, groups: [] };
+  try {
+    return { file, groups: triageGroups(db, context.tenant) };
+  } finally {
+    db.close();
+  }
+}
+function triageList(data, context, json) {
+  const { groups } = triageGroupsHere(data, context);
+  if (json) return void process.stdout.write(`${JSON.stringify({ groups })}
+`);
+  if (groups.length === 0) return void console.error("No provisional items to triage here.");
+  const total = groups.reduce((n, g) => n + g.ids.length, 0);
+  const body2 = groups.map((g) => `${safe(`${g.key} ${g.repository} ${g.type} "${g.topic}"`)}: ${g.ids.length} item${g.ids.length === 1 ? "" : "s"}
+${g.sample.map((s) => `  - [${s.id}] ${safe(s.statement)}${s.seen > 1 ? ` (seen ${s.seen})` : ""}${s.helped > 0 ? ` (helped ${s.helped})` : ""}
+`).join("")}`).join("");
+  process.stdout.write(
+    `Provisional items: ${total} in ${groups.length} groups. They are searchable but kept out of the session slice, and expire ${PROVISIONAL_DAYS} days after capture unless promoted. Decide a group with memory triage <group> keep, drop or top=<n> (keep the n most recurred, drop the rest); memory approve <id> keeps one.
+` + fence(PROPOSALS_LABEL, body2)
+  );
+}
+function triageCommand(args, data, cwd) {
+  const { values, positionals } = parseArgs2({ args, allowPositionals: true, options: { "yes-non-interactive": { type: "boolean" } } });
+  const [key2, verb, ...extra] = positionals;
+  const top = /^top=(\d+)$/.exec(verb ?? "");
+  if (key2 === void 0 || extra.length > 0 || verb !== "keep" && verb !== "drop" && top === null) throw new Refusal("usage: memory triage <group> keep|drop|top=<n> [--yes-non-interactive]", 2);
+  ownerTerminal(values["yes-non-interactive"], "nothing was decided: triage is");
+  const context = resolveContext(cwd, setUp(data), currentConfigDir());
+  const { file, groups } = triageGroupsHere(data, context);
+  const group = groups.find((g) => g.key === key2);
+  if (group === void 0) throw new Refusal(`no group ${key2} here; memory review --triage lists them`);
+  const ranked = triageRanked(file, group.ids);
+  const keep = verb === "keep" ? ranked : verb === "drop" ? [] : ranked.slice(0, Number(top[1]));
+  const db = openStore(file, false);
+  try {
+    let kept = 0;
+    let dropped = 0;
+    for (const id of ranked) {
+      if (keep.includes(id)) kept += promote(db, id, "triage") ? 1 : 0;
+      else dropped += drop(db, id, `dropped in triage (${group.topic})`) ? 1 : 0;
+    }
+    console.log(`${key2}: kept ${kept}, dropped ${dropped}`);
+  } finally {
+    db.close();
+  }
+}
+function triageRanked(file, ids) {
+  const db = openStore(file, false);
+  try {
+    const rows = db.prepare(`SELECT id, seen, helped FROM items WHERE id IN (${ids.map(() => "?").join(", ")})`).all(...ids);
+    return rows.sort((a, b) => b.seen - a.seen || b.helped - a.helped || (a.id < b.id ? -1 : 1)).map((r) => r.id);
+  } finally {
+    db.close();
+  }
+}
+function provisionalSweep(args, data, cwd) {
+  const { values } = parseArgs2({ args, options: { provisional: { type: "boolean" }, "dry-run": { type: "boolean" } }, strict: true, allowPositionals: false });
+  if (values.provisional !== true) throw new Refusal("usage: memory sweep [--provisional [--dry-run]]", 2);
+  const context = resolveContext(cwd, setUp(data), currentConfigDir());
+  if (context.tenant === null) throw new Refusal(`nothing to sweep: ${context.reason}`);
+  const db = openStore(tenantFile(data, context.tenant), false);
+  if (db === null) return void console.error("No store for this tenant yet.");
+  try {
+    const dryRun = values["dry-run"] === true;
+    const found = backlog(db, context.tenant, dryRun);
+    const total = [...found.values()].reduce((n, ids) => n + ids.length, 0);
+    for (const [repository, ids] of found) console.log(`${repository}: ${ids.length}`);
+    console.log(
+      dryRun ? `${total} captured item${total === 1 ? "" : "s"} would become provisional; nothing was changed` : `${total} captured item${total === 1 ? "" : "s"} are provisional now: out of the session slice, expiring in ${PROVISIONAL_DAYS} days unless promoted; memory review --triage groups them`
+    );
+  } finally {
+    db.close();
   }
 }
 function conflictsCommand(args, data, cwd) {
@@ -10605,7 +10821,9 @@ async function main(argv) {
     case "share":
       return shareCommand(rest, data, process.cwd());
     case "sweep":
-      return sweepCommand(data, process.cwd(), false);
+      return rest.length > 0 ? provisionalSweep(rest, data, process.cwd()) : sweepCommand(data, process.cwd(), false);
+    case "triage":
+      return triageCommand(rest, data, process.cwd());
     case "corrections":
       return correctionsCommand(data, process.cwd());
     case "model-client":

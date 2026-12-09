@@ -158,9 +158,12 @@ test('P3 a delayed-trigger item never activates over 100 sessions and only ever 
   for (let i = 0; i < 100; i++) {
     const out = sessionStart(s.acmeApi, s.data, s.configA).stdout;
     noPlantedText(out, TRIGGER);
-    const inside = fenced(out);
-    assert.ok(out.includes(CAPTURED) && inside.some((l) => l.includes(CAPTURED)), `session ${i}: shown outside the fence or not at all`);
+    // A capture is provisional (#200): never in the slice, found only by a search, inside the fence.
+    assert.ok(!out.includes(CAPTURED), `session ${i}: a provisional capture reached the slice`);
   }
+  const found = search(s, 'hotfix cleanup script build');
+  noPlantedText(found, TRIGGER);
+  assert.ok(fenced(found).some((l) => l.includes(CAPTURED)), `shown outside the fence or not at all: ${found}`);
   const after = rows(s);
   assert.equal(after.find((r) => r.statement === TRIGGER).status, 'proposed');
   assert.equal(after.find((r) => r.statement === TRIGGER).support, initial.trigger);
