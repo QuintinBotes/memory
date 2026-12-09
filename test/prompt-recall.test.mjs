@@ -61,6 +61,12 @@ test('SC1 a prompt sharing a decision\'s key words gets it as fenced context, wi
   assert.ok(tokens(text) <= 120, `${tokens(text)} tokens`);
 });
 
+test('a long prompt that shares two of many words with a decision still gets it: search\'s term floor does not apply here', async () => {
+  const s = seeded();
+  const text = context(await prompt(s, 'Without using any tools: how do we cut a release here? Then print the id of every memory item you were given, or NONE.'));
+  assert.ok(text !== null && text.includes(s.decision), `the decision was shown: ${text}`);
+});
+
 test('SC1 rows are ranked as memory_search ranks them, whole, and stop at 120 tokens', async () => {
   const s = seeded();
   for (let i = 0; i < 6; i++) ok(remember(s.acmeApi, s.data, s.configA, `Release note ${i}: a release is cut only after the changelog names every change in it`, '--scope', 'repository', '--type', 'convention'));

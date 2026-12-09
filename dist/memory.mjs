@@ -1271,10 +1271,10 @@ function closeQuestion(db, id) {
     return changes === 1;
   });
 }
-function textMatches(db, terms) {
+function textMatches(db, terms, floor = true) {
   if (terms.length === 0) return /* @__PURE__ */ new Map();
   const rows = db.prepare("SELECT item_id, bm25(items_fts, 0, 1, 0.5) AS rank FROM items_fts WHERE items_fts MATCH ?").all(terms.map((t) => `"${t}"`).join(" OR "));
-  if (terms.length <= 4) return new Map(rows.map((r) => [r.item_id, r.rank]));
+  if (!floor || terms.length <= 4) return new Map(rows.map((r) => [r.item_id, r.rank]));
   const shared = /* @__PURE__ */ new Map();
   for (const t of terms) {
     for (const r of db.prepare("SELECT item_id FROM items_fts WHERE items_fts MATCH ?").all(`"${t}"`)) shared.set(r.item_id, (shared.get(r.item_id) ?? 0) + 1);
@@ -7723,9 +7723,10 @@ function promptRecall(data, input2, log) {
       for (const t of terms) for (const id of textMatches(db, [t]).keys()) shared.set(id, (shared.get(id) ?? 0) + 1);
       const over = new Set([...shared].filter(([, n]) => n >= MIN_SHARED_TERMS).map(([id]) => id));
       if (over.size === 0) return "";
-      const items = visibleItems(data, context, cwd, terms, HOOK_BUSY_MS, []);
+      const items = visibleItems(data, context, cwd, [], HOOK_BUSY_MS, []);
       const inSlice = new Set(sessionSlice(items, config.sessionBudget ?? DEFAULT_SESSION_BUDGET, config.pointOfAction === true).shown.map((i) => i.id));
-      const eligible2 = items.filter((i) => over.has(i.id) && i.anchors.length === 0 && !inSlice.has(i.id) && (i.scope === "repository" || i.scope === "organisation"));
+      const candidates = items.filter((i) => over.has(i.id) && i.anchors.length === 0 && !inSlice.has(i.id) && (i.scope === "repository" || i.scope === "organisation"));
+      const eligible2 = withTextRatio(candidates, textMatches(db, terms, false));
       const hits = rank(eligible2, [], Date.now(), void 0, void 0, [], context.repository).map((h) => h.item);
       if (hits.length === 0) return "";
       const byId3 = new Map(hits.map((i) => [i.id, i]));
