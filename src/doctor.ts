@@ -79,7 +79,7 @@ function hooksCheck(): Check {
 /** Starts the MCP server as Claude Code does and asks it to initialize; it opens no store to answer. */
 function mcpCheck(cwd: string): Check {
   const init = { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'memory-doctor', version: '0' } } };
-  const r = spawnSync(process.execPath, [process.argv[1]!, 'mcp'], { cwd, input: `${JSON.stringify(init)}\n`, encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'ignore'] });
+  const r = spawnSync(process.execPath, [process.argv[1]!, 'mcp'], { cwd, input: `${JSON.stringify(init)}\n`, encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'ignore'] , windowsHide: true });
   const answer = (r.stdout ?? '').split('\n').flatMap((l) => {
     try {
       return [JSON.parse(l) as { id?: unknown; result?: { serverInfo?: { version?: string } } }];

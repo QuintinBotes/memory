@@ -198,6 +198,7 @@ function runProvider(command, cwd, request, timeoutMs = PROVIDER_TIMEOUT_MS) {
     timeout: timeoutMs,
     killSignal: "SIGKILL",
     maxBuffer: PROVIDER_MAX_OUTPUT,
+    windowsHide: true,
     stdio: ["pipe", "pipe", "ignore"]
   });
   if (r.error !== void 0) return { ok: false, reason: `${program} ${r.error.code === "ETIMEDOUT" ? `did not answer within ${timeoutMs} ms` : `failed: ${r.error.message}`}` };
@@ -214,7 +215,7 @@ var programTimeoutMs = (env = process.env) => {
 function runProgram(program, args, cwd, extra = {}) {
   const env = { ...extra };
   for (const k of PASS_THROUGH) if (process.env[k] !== void 0) env[k] = process.env[k];
-  const r = spawnSync(program, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: programTimeoutMs(), killSignal: "SIGKILL", maxBuffer: PROGRAM_MAX_OUTPUT });
+  const r = spawnSync(program, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: programTimeoutMs(), killSignal: "SIGKILL", maxBuffer: PROGRAM_MAX_OUTPUT, windowsHide: true });
   if (r.error !== void 0) return { stdout: null, error: r.error, missing: r.error.code === "ENOENT" };
   return { stdout: r.status === 0 ? r.stdout : null };
 }
@@ -2151,7 +2152,7 @@ function mountTable() {
   if (file !== void 0 && file.length > 0) return readFileSync4(file, "utf8");
   try {
     if (process.platform === "linux") return readFileSync4("/proc/mounts", "utf8");
-    if (process.platform === "darwin") return execFileSync("mount", { encoding: "utf8", timeout: 3e3 });
+    if (process.platform === "darwin") return execFileSync("mount", { encoding: "utf8", timeout: 3e3, windowsHide: true });
   } catch {
   }
   return "";
@@ -3323,7 +3324,7 @@ function viaCli(model, apiModel, text5, env) {
   const pass = {};
   for (const k of ["PATH", "HOME", "USER", "TMPDIR", "CLAUDE_CONFIG_DIR"]) if (env[k] !== void 0) pass[k] = env[k];
   const args = ["-p", "--model", apiModel, "--system-prompt", PROMPT, "--output-format", "json", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--settings", '{"disableAllHooks":true}'];
-  const r = spawnSync2("claude", args, { cwd: tmpdir(), env: pass, input: text5, encoding: "utf8", timeout: modelTimeoutMs(env), killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024, stdio: ["pipe", "pipe", "ignore"] });
+  const r = spawnSync2("claude", args, { cwd: tmpdir(), env: pass, input: text5, encoding: "utf8", timeout: modelTimeoutMs(env), killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
   if (r.error !== void 0) throw new Error(r.error.code === "ENOENT" ? "no ANTHROPIC_API_KEY and no claude on PATH; capture needs one of them" : `claude -p failed: ${r.error.message}`);
   let body2;
   try {
@@ -7292,7 +7293,7 @@ var READ = 200;
 var WEEK = 7 * 864e5;
 var isGitRevert = (command) => /^\s*(?:[A-Za-z_]\w*=\S*\s+)*git\s+(?:-[Cc]\s+\S+\s+)*revert(?:\s|$)/.test(command);
 function scanReverts(db, cwd) {
-  const git3 = (...args) => execFileSync2("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3 });
+  const git3 = (...args) => execFileSync2("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3, windowsHide: true });
   let log;
   let me;
   try {
@@ -7356,7 +7357,7 @@ var episodesOn = (config) => config !== null && config.optIns.failingCommands &&
 var ownCommand = (command) => /\bgit\s+(?:commit|push)\b|\bgh\s+(?:pr|issue|release|api)\b|memory\.mjs|\bmemory\s+\w/.test(command);
 var git2 = (cwd, ...args) => {
   try {
-    return execFileSync3("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3 });
+    return execFileSync3("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3, windowsHide: true });
   } catch {
     return null;
   }
@@ -7520,7 +7521,7 @@ function revertMessage(data, config, scan) {
 }
 
 // src/capture/ci.ts
-var gh = (cwd, ...args) => execFileSync4("gh", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 6e4, maxBuffer: 32 * 1024 * 1024 });
+var gh = (cwd, ...args) => execFileSync4("gh", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 6e4, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 var text4 = (log) => log.split("\n").map((l) => l.split("	").length >= 3 ? l.split("	").slice(2).join("	") : l).join("\n");
 function repairedRuns(runs) {
   const groups = /* @__PURE__ */ new Map();
@@ -8043,7 +8044,7 @@ function hooksCheck() {
 function mcpCheck(cwd) {
   const init2 = { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "memory-doctor", version: "0" } } };
   const r = spawnSync3(process.execPath, [process.argv[1], "mcp"], { cwd, input: `${JSON.stringify(init2)}
-`, encoding: "utf8", timeout: 1e4, stdio: ["pipe", "pipe", "ignore"] });
+`, encoding: "utf8", timeout: 1e4, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
   const answer2 = (r.stdout ?? "").split("\n").flatMap((l) => {
     try {
       return [JSON.parse(l)];
@@ -10567,7 +10568,7 @@ function sessionStart(data, args) {
     logWithheld(data, config, "session-start", typeof input2["session_id"] === "string" ? input2["session_id"] : "unknown", withheld, args.length > 0 ? CODEX : void 0);
     try {
       if (providerConfig(data) !== void 0) {
-        const child = spawn2(process.execPath, [process.argv[1], "anchors", "refresh"], { cwd: typeof input2["cwd"] === "string" && input2["cwd"] !== "" ? input2["cwd"] : process.cwd(), detached: true, stdio: "ignore" });
+        const child = spawn2(process.execPath, [process.argv[1], "anchors", "refresh"], { cwd: typeof input2["cwd"] === "string" && input2["cwd"] !== "" ? input2["cwd"] : process.cwd(), detached: true, stdio: "ignore", windowsHide: true });
         child.on("error", () => void 0);
         child.unref();
       }
@@ -10702,7 +10703,7 @@ async function captureCommand(args, data) {
   }
   try {
     if (!captureWanted(loadConfig(data))) return;
-    const child = spawn2(process.execPath, [process.argv[1], "capture", "--foreground"], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
+    const child = spawn2(process.execPath, [process.argv[1], "capture", "--foreground"], { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
     child.on("error", () => void 0);
     child.stdin.on("error", () => void 0);
     child.stdin.end(JSON.stringify(input2));
