@@ -1532,7 +1532,7 @@ function sessionStart(data: string, args: string[]): void {
     // The anchor refresh talks to another program, so it never runs here: a detached job, as capture is.
     try {
       if (providerConfig(data) !== undefined) {
-        const child = spawn(process.execPath, [process.argv[1]!, 'anchors', 'refresh'], { cwd: typeof input['cwd'] === 'string' && input['cwd'] !== '' ? input['cwd'] : process.cwd(), detached: true, stdio: 'ignore' });
+        const child = spawn(process.execPath, [process.argv[1]!, 'anchors', 'refresh'], { cwd: typeof input['cwd'] === 'string' && input['cwd'] !== '' ? input['cwd'] : process.cwd(), detached: true, stdio: 'ignore' , windowsHide: true });
         child.on('error', () => undefined);
         child.unref();
       }
@@ -1705,7 +1705,7 @@ async function captureCommand(args: string[], data: string): Promise<void> {
   }
   try {
     if (!captureWanted(loadConfig(data))) return;
-    const child = spawn(process.execPath, [process.argv[1]!, 'capture', '--foreground'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    const child = spawn(process.execPath, [process.argv[1]!, 'capture', '--foreground'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] , windowsHide: true });
     child.on('error', () => undefined);
     child.stdin.on('error', () => undefined);
     child.stdin.end(JSON.stringify(input));

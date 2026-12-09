@@ -16,7 +16,7 @@ interface Run {
 }
 
 const gh = (cwd: string, ...args: string[]): string =>
-  execFileSync('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, maxBuffer: 32 * 1024 * 1024 });
+  execFileSync('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 
 /** `gh run view --log-failed` lines are `job<TAB>step<TAB>text`; the text is what a local command would have printed. */
 const text = (log: string): string => log.split('\n').map((l) => (l.split('\t').length >= 3 ? l.split('\t').slice(2).join('\t') : l)).join('\n');

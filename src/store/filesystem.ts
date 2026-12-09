@@ -34,7 +34,7 @@ function mountTable(): string {
   if (file !== undefined && file.length > 0) return readFileSync(file, 'utf8');
   try {
     if (process.platform === 'linux') return readFileSync('/proc/mounts', 'utf8');
-    if (process.platform === 'darwin') return execFileSync('mount', { encoding: 'utf8', timeout: 3000 });
+    if (process.platform === 'darwin') return execFileSync('mount', { encoding: 'utf8', timeout: 3000, windowsHide: true });
   } catch {
     // shortcut: an unreadable table is treated as local, so a failed probe never blocks init; Windows is not probed.
   }

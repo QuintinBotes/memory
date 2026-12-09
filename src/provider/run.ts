@@ -20,6 +20,7 @@ export function runProvider(command: readonly string[], cwd: string, request: un
     timeout: timeoutMs,
     killSignal: 'SIGKILL',
     maxBuffer: PROVIDER_MAX_OUTPUT,
+    windowsHide: true,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   if (r.error !== undefined) return { ok: false, reason: `${program} ${(r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? `did not answer within ${timeoutMs} ms` : `failed: ${r.error.message}`}` };
@@ -48,7 +49,7 @@ export const programTimeoutMs = (env: NodeJS.ProcessEnv = process.env): number =
 export function runProgram(program: string, args: readonly string[], cwd: string, extra: Record<string, string> = {}): { stdout: string | null; error?: Error; missing?: boolean } {
   const env: Record<string, string> = { ...extra };
   for (const k of PASS_THROUGH) if (process.env[k] !== undefined) env[k] = process.env[k]!;
-  const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: programTimeoutMs(), killSignal: 'SIGKILL', maxBuffer: PROGRAM_MAX_OUTPUT });
+  const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: programTimeoutMs(), killSignal: 'SIGKILL', maxBuffer: PROGRAM_MAX_OUTPUT , windowsHide: true });
   if (r.error !== undefined) return { stdout: null, error: r.error, missing: (r.error as NodeJS.ErrnoException).code === 'ENOENT' };
   return { stdout: r.status === 0 ? r.stdout : null };
 }
