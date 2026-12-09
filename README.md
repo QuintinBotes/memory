@@ -904,6 +904,15 @@ decide one. Items captured before provisional captures existed become
 provisional with `memory sweep --provisional` (`--dry-run` counts them first);
 items you approved, renewed, remembered or found helpful are left alone.
 
+A capture that says what an item of the same repository and type already
+says, in other words, is merged into it as evidence rather than stored again
+(#199): at least five stemmed content words in common and an overlap of 0.6 or
+more, with the same numbers and as many negations, so "must be re-armed" and
+"must not be re-armed" stay apart. A second source that way counts toward
+promotion. `memory sweep --dedupe` (`--dry-run` lists the merges) does the
+same for items captured earlier; items with your own evidence are left as
+they are.
+
 For local extraction, install an Ollama model and configure `"capture": {"model":"ollama","localModel":"qwen2.5:0.5b","url":"http://127.0.0.1:11434"}`. Start Ollama with `OLLAMA_NO_CLOUD=1` and confirm the local capture category with `memory init --confirm`. Capture checks installed model metadata before sending text, rejects remote models and redirects, and keeps only words from a cited redacted record. Failed requests leave the records unread. The model, route and tokens appear in the capture log. Doctor shows the configured route.
 
 A synthetic smoke run used Ollama 0.40.19 and qwen2.5:0.5b. With a metadata record, an assistant question and an owner decision to store integer cents, both Claude and Codex returned the decision at L3. One statement and two evidence sources were retained, with zero unsupported statements. Foreground extraction including CLI startup took 3.2 and 3.1 seconds on the test machine. Hook dispatch took under one second. To repeat, put the same three records into each harness format and run `memory capture --foreground` with a SessionEnd hook payload on stdin.

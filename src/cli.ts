@@ -64,7 +64,7 @@ import { OUTCOMES, recordOutcome, routeToolsets, type Outcome } from './recall/t
 import { decideById, expiring, proposalStores, proposals, renderExpiring, renderProposals, renew, setPin, type Expiring, type Proposal } from './review/review.ts';
 import { MODEL_DEFAULTS, expireTranscripts, modelTranscripts, ollamaClient, parseCorrections, processTranscripts, recordTranscript, transcriptsOn, type Ask } from './capture/transcripts.ts';
 import { modelTimeoutMs, runProvider } from './provider/run.ts';
-import { addItem, supersedeNow, sweep, sweepIfDue, undo } from './consolidate.ts';
+import { addItem, dedupe, supersedeNow, sweep, sweepIfDue, undo } from './consolidate.ts';
 import { captureCi } from './capture/ci.ts';
 import { SEED_LIMIT, parseRewrite, seed, seedCandidates, type Rewrite } from './capture/seed.ts';
 import { commandPassed, expireEpisodes, recordEpisode, revertMessage } from './capture/failures.ts';
@@ -175,6 +175,9 @@ const USAGE = `usage: memory <command>
   sweep
       the daily sweep, run now: of two active items that repeat each other, queue the newer as a supersession of the
       older in review. Applies nothing. The session start runs it at most once a day
+  sweep --dedupe [--dry-run]
+      merge each captured item that makes the same claim as an older one of its repository and type into it (same
+      stemmed words at 0.6 or more, same numbers, same negation): evidence moves over, the newer is superseded
   sweep --provisional [--dry-run]
       make this tenant's captured items that nobody approved, renewed or found helpful provisional, as new captures
       are: out of the session slice, expiring 30 days from now unless promoted. --dry-run counts them per repository
@@ -1011,14 +1014,22 @@ function triageRanked(file: string, ids: string[]): string[] {
 
 /** `memory sweep --provisional [--dry-run]`: the backlog step of #200, for this repository's tenant. */
 function provisionalSweep(args: string[], data: string, cwd: string): void {
-  const { values } = parseArgs({ args, options: { provisional: { type: 'boolean' }, 'dry-run': { type: 'boolean' } }, strict: true, allowPositionals: false });
-  if (values.provisional !== true) throw new Refusal('usage: memory sweep [--provisional [--dry-run]]', 2);
+  const { values } = parseArgs({ args, options: { provisional: { type: 'boolean' }, dedupe: { type: 'boolean' }, 'dry-run': { type: 'boolean' } }, strict: true, allowPositionals: false });
+  if ((values.provisional === true) === (values.dedupe === true)) throw new Refusal('usage: memory sweep [--provisional | --dedupe] [--dry-run]', 2);
   const context = resolveContext(cwd, setUp(data), currentConfigDir());
   if (context.tenant === null) throw new Refusal(`nothing to sweep: ${context.reason}`);
   const db = openStore(tenantFile(data, context.tenant), false);
   if (db === null) return void console.error('No store for this tenant yet.');
   try {
     const dryRun = values['dry-run'] === true;
+    if (values.dedupe === true) {
+      const { merged, owned } = dedupe(db, context.tenant, dryRun);
+      for (const [from, into] of merged) console.log(`${from} -> ${into}`);
+      const n = merged.length;
+      return void console.log(
+        `${n} captured item${n === 1 ? '' : 's'} ${dryRun ? 'would be' : 'were'} merged into an older item making the same claim${owned > 0 ? `; ${owned} with your evidence left as they are` : ''}${dryRun ? '; nothing was changed' : ''}`,
+      );
+    }
     const found = backlog(db, context.tenant, dryRun);
     const total = [...found.values()].reduce((n, ids) => n + ids.length, 0);
     for (const [repository, ids] of found) console.log(`${repository}: ${ids.length}`);

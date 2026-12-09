@@ -2313,9 +2313,10 @@ function addItem(db, c) {
     if (!anchorsOverlap(c.anchors, JSON.parse(r.anchors_json))) continue;
     if (r.statement_key === key2) return mergeEvidence(db, r.id, c);
     if (r.type !== c.type || c.exactOnly === true) continue;
+    if (c.provisional === true && r.status === "active" && sameClaim(c.statement, r.statement)) return mergeEvidence(db, r.id, c);
     const theirs = words2(r.statement);
     const sim = similarity(mine, theirs);
-    if (sim >= REPEAT && sameNumbers(mine, theirs)) return mergeEvidence(db, r.id, c);
+    if (sim >= REPEAT && sameNumbers(mine, theirs) && claimOf(c.statement).negations === claimOf(r.statement).negations) return mergeEvidence(db, r.id, c);
     if (sim >= CONFLICT && r.status === "active" && r.scope === c.scope && r.scope_key === c.scopeKey && sim > (conflict2?.sim ?? 0)) conflict2 = { row: r, sim };
     if (sim >= CONFLICT && r.status === "proposed" && c.status === "proposed" && c.evidenceAt !== void 0 && r.scope === c.scope && r.scope_key === c.scopeKey && sim > (newer?.sim ?? 0)) newer = { row: r, sim };
   }
@@ -2430,6 +2431,61 @@ function narrowerWins(items) {
   });
 }
 var DAY = 864e5;
+var FILLER = new Set("the a an and or of to in on for with is are was were be been by as at it its this that these those from into than then so such when which who what where after before over under more most less any all each every per via but if also only can will would should must does do did has have had".split(" "));
+var NEGATIONS2 = /* @__PURE__ */ new Set(["not", "no", "never", "without", "cannot", "can't", "don't", "doesn't", "isn't", "aren't", "won't", "nothing", "none"]);
+function claimOf(s) {
+  const tokens2 = visibleText(s).toLowerCase().match(/[\p{L}\p{N}_']+/gu) ?? [];
+  return {
+    words: new Set(tokens2.filter((w) => !FILLER.has(w) && !NEGATIONS2.has(w) && !/^\d+(\.\d+)?$/.test(w)).map((w) => w.replace(/(ing|ed|es|s)$/, ""))),
+    numbers: (s.match(/\d+(?:\.\d+)?/g) ?? []).sort().join(","),
+    negations: tokens2.filter((w) => NEGATIONS2.has(w)).length
+  };
+}
+function sameClaimOf(a, b) {
+  if (a.numbers !== b.numbers || a.negations !== b.negations) return false;
+  let shared = 0;
+  for (const w of a.words) if (b.words.has(w)) shared++;
+  const union = a.words.size + b.words.size - shared;
+  return shared >= 5 && shared / union >= 0.6;
+}
+var sameClaim = (a, b) => sameClaimOf(claimOf(a), claimOf(b));
+function dedupe(db, tenant, dryRun) {
+  const rows = db.prepare(
+    `SELECT id, scope_key, type, statement, created_at,
+         EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.author_role = 'owner') AS owned
+       FROM items WHERE tenant = ? AND scope = 'repository' AND status = 'active' AND valid_to IS NULL ORDER BY created_at, id`
+  ).all(tenant);
+  const claims = rows.map((r) => claimOf(r.statement));
+  const merged = [];
+  let owned = 0;
+  const gone = /* @__PURE__ */ new Set();
+  for (let j = 0; j < rows.length; j++) {
+    const newer = rows[j];
+    const at3 = rows.findIndex((o, i) => i < j && !gone.has(o.id) && o.scope_key === newer.scope_key && o.type === newer.type && sameClaimOf(claims[i], claims[j]));
+    const older = at3 < 0 ? void 0 : rows[at3];
+    if (older === void 0) continue;
+    if (newer.owned === 1) {
+      owned++;
+      continue;
+    }
+    gone.add(newer.id);
+    merged.push([newer.id, older.id]);
+  }
+  if (!dryRun && merged.length > 0) {
+    inTransaction(db, () => {
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      for (const [from2, into] of merged) {
+        db.prepare("UPDATE evidence SET item_id = ? WHERE item_id = ? AND source_ref NOT IN (SELECT source_ref FROM evidence WHERE item_id = ?)").run(into, from2, into);
+        db.prepare("UPDATE items SET status = 'superseded', valid_to = ?, status_reason = ?, provisional_at = NULL WHERE id = ?").run(now, `merged into ${into} as the same claim`, from2);
+        const { n } = db.prepare("SELECT count(DISTINCT source_ref) AS n FROM evidence WHERE item_id = ?").get(into);
+        db.prepare("UPDATE items SET seen = ? WHERE id = ?").run(n, into);
+        recordAudit(db, "evidence_merged", { type: "item", id: into }, { from: from2, sameClaim: true });
+        if (n >= RECURRED) promote(db, into, "recurred");
+      }
+    });
+  }
+  return { merged, owned };
+}
 function sweep(db) {
   return inTransaction(db, () => {
     const rows = db.prepare(
@@ -7861,12 +7917,12 @@ ${response.slice(head[0].length)}` };
 // src/hooks/prompt.ts
 var MIN_PROMPT_WORDS = 4;
 var MIN_SHARED_TERMS = 2;
-var FILLER = /* @__PURE__ */ new Set(["how", "what", "why", "where", "who", "can", "could", "would", "should", "we", "you", "your", "me", "my", "our", "us", "please", "here", "there", "let", "just", "about"]);
+var FILLER2 = /* @__PURE__ */ new Set(["how", "what", "why", "where", "who", "can", "could", "would", "should", "we", "you", "your", "me", "my", "our", "us", "please", "here", "there", "let", "just", "about"]);
 var str7 = (v) => typeof v === "string" && v !== "" ? v : void 0;
 function promptTerms(prompt) {
   const text5 = prompt.trim();
   if (text5.startsWith("/") || text5.split(/\s+/).length < MIN_PROMPT_WORDS) return [];
-  return searchTerms(text5).filter((t) => !FILLER.has(t));
+  return searchTerms(text5).filter((t) => !FILLER2.has(t));
 }
 function promptRecall(data, input2, log) {
   const config = enabled(data, ["promptRecall"]);
@@ -9282,6 +9338,9 @@ var USAGE = `usage: memory <command>
   sweep
       the daily sweep, run now: of two active items that repeat each other, queue the newer as a supersession of the
       older in review. Applies nothing. The session start runs it at most once a day
+  sweep --dedupe [--dry-run]
+      merge each captured item that makes the same claim as an older one of its repository and type into it (same
+      stemmed words at 0.6 or more, same numbers, same negation): evidence moves over, the newer is superseded
   sweep --provisional [--dry-run]
       make this tenant's captured items that nobody approved, renewed or found helpful provisional, as new captures
       are: out of the session slice, expiring 30 days from now unless promoted. --dry-run counts them per repository
@@ -10052,14 +10111,22 @@ function triageRanked(file, ids) {
   }
 }
 function provisionalSweep(args, data, cwd) {
-  const { values } = parseArgs2({ args, options: { provisional: { type: "boolean" }, "dry-run": { type: "boolean" } }, strict: true, allowPositionals: false });
-  if (values.provisional !== true) throw new Refusal("usage: memory sweep [--provisional [--dry-run]]", 2);
+  const { values } = parseArgs2({ args, options: { provisional: { type: "boolean" }, dedupe: { type: "boolean" }, "dry-run": { type: "boolean" } }, strict: true, allowPositionals: false });
+  if (values.provisional === true === (values.dedupe === true)) throw new Refusal("usage: memory sweep [--provisional | --dedupe] [--dry-run]", 2);
   const context = resolveContext(cwd, setUp(data), currentConfigDir());
   if (context.tenant === null) throw new Refusal(`nothing to sweep: ${context.reason}`);
   const db = openStore(tenantFile(data, context.tenant), false);
   if (db === null) return void console.error("No store for this tenant yet.");
   try {
     const dryRun = values["dry-run"] === true;
+    if (values.dedupe === true) {
+      const { merged, owned } = dedupe(db, context.tenant, dryRun);
+      for (const [from2, into] of merged) console.log(`${from2} -> ${into}`);
+      const n = merged.length;
+      return void console.log(
+        `${n} captured item${n === 1 ? "" : "s"} ${dryRun ? "would be" : "were"} merged into an older item making the same claim${owned > 0 ? `; ${owned} with your evidence left as they are` : ""}${dryRun ? "; nothing was changed" : ""}`
+      );
+    }
     const found = backlog(db, context.tenant, dryRun);
     const total = [...found.values()].reduce((n, ids) => n + ids.length, 0);
     for (const [repository, ids] of found) console.log(`${repository}: ${ids.length}`);
