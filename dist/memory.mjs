@@ -1353,9 +1353,10 @@ var MIN_STATEMENT = 12;
 // src/slice.ts
 var SCOPE_POINTS = { repository: 2, organisation: 1, person: 1, global: 0.5 };
 var estimate = (text5) => Math.ceil(text5.length / 4);
+var TYPE_POINTS = { hazard: 4, convention: 4, preference: 4, "failure-pattern": 3, "repair-recipe": 3, decision: 2, precedent: 1 };
 function rank2(items) {
   return [...items].sort(
-    (a, b) => (SCOPE_POINTS[b.scope] ?? 0) - (SCOPE_POINTS[a.scope] ?? 0) || b.support - a.support || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    (a, b) => (SCOPE_POINTS[b.scope] ?? 0) - (SCOPE_POINTS[a.scope] ?? 0) || b.support - a.support || b.helped - b.wrong - (a.helped - a.wrong) || (TYPE_POINTS[b.type] ?? 0) - (TYPE_POINTS[a.type] ?? 0) || (a.reinforced > b.reinforced ? -1 : a.reinforced < b.reinforced ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
 }
 function row(item) {

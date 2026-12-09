@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setup, remember, sessionStart, tokens, fenced } from './helpers.mjs';
+import { setup, remember, sessionStart, tokens, fenced, tools } from './helpers.mjs';
 
 function setBudget(data, budget) {
   const path = join(data, 'config.json');
@@ -91,4 +91,22 @@ test('the slice sits inside one advisory fence that item text cannot close', () 
   assert.equal(inside.length, 1, out);
   assert.match(inside[0], /Release notes use/);
   assert.doesNotMatch(inside[0], /~~~|```/);
+});
+
+test('#198 items of equal scope and support rank by helped, then type, then newest, not by their id', () => {
+  const s = setup();
+  const ids = [];
+  for (let n = 0; n < 8; n++) {
+    const r = remember(s.acmeApi, s.data, s.configA, `Precedent number ${n} happened in this repository once before`, '--scope', 'repository', '--type', 'precedent');
+    assert.equal(r.status, 0, r.stderr);
+    ids.push(r.stdout.match(/m-[0-9a-f]{10}/)[0]);
+  }
+  const hazard = remember(s.acmeApi, s.data, s.configA, 'The ledger lock must be held when consume runs', '--scope', 'repository', '--type', 'hazard');
+  const hazardId = hazard.stdout.match(/m-[0-9a-f]{10}/)[0];
+  const [fb] = tools(s.acmeApi, s.data, s.configA, [['memory_feedback', { id: ids[3], signal: 'helped' }]]);
+  assert.equal(fb.isError, false, fb.text);
+  const rows = fenced(sessionStart(s.acmeApi, s.data, s.configA).stdout).filter((l) => l.startsWith('- '));
+  assert.match(rows[0], new RegExp(ids[3]), 'the helped item first');
+  assert.match(rows[1], new RegExp(hazardId), 'then the hazard, before other precedents');
+  assert.match(rows[2], new RegExp(ids[7]), 'then the newest precedent');
 });

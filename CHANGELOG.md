@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The session and subagent slices break ties of scope and support by helped minus wrong, then type (hazards and conventions first), then the newest, instead of by id, which picked captured items by their hash (#198).
 - Prompt recall shows an item a long prompt shares two words with again: search's quarter-of-terms floor (#172) no longer applies to it, since prompt recall has its own bar.
 - `memory_search` with no tenant bound says only the person file was searched, why, and to run `memory doctor`, instead of a bare "No memory item matches." (#190).
 
