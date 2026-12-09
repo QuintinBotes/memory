@@ -553,6 +553,10 @@ is what this asks of SCF.
 
 For a selected offline Linear export, use `memory import --linear export.json --workspace example --project ledger --tenant acme --repo acme/api` from that repository. Review the mapping, then repeat with `--confirm`. The normalized JSON has top-level `workspace`, `project` and `records`. Each record has an immutable `id`, Linear issue or comment `url`, UTC ISO `revision`, opaque `author` ID, a `kind` of `decision` or `suggestion`, and a selected one-sentence `statement`. A `deleted` record needs only ID, URL, kind and revision. This input is a selected export prepared by the owner. No Linear credentials or network access are used. A newer revision withdraws the older evidence. Missing records say nothing about deletion or access. If access changes, run `memory purge --source <url> --with-derived` and confirm its preview. Approved decisions are searchable through normal recall.
 
+`memory import --repo <owner/repo>` takes only the statements that land in that
+repository, and counts the rest as `otherRepositories`, so you can start with one
+repository while the tenant covers them all, and run `memory import` for the rest later.
+
 `memory import --dry-run` lists every file it would read with the number of
 statements each holds, the index links that point at nothing, and what it
 would refuse; `memory import` stores each statement as a proposal. It reads
