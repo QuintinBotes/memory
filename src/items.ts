@@ -88,6 +88,8 @@ export interface Visible {
   origin?: string | null;
   /** A captured item not yet promoted (#200): searchable, never in the session slice. */
   provisional?: true;
+  /** The owner stated or approved it (#198); it ranks before agent items of the same scope and support in the slice. */
+  owned?: true;
   /** A search's full-text match, against the best match in the same store: 1 is the best. */
   textRatio?: number;
   /** On a search as of a date: when this version became valid and when it was replaced, null while it is current. */
@@ -159,7 +161,10 @@ const COLUMNS = `SELECT id, scope, type, statement, support, helped, wrong, cont
   coalesce(reinforced_at, valid_from) AS reinforced, anchors_json,
   (SELECT source_ref FROM evidence e WHERE e.item_id = items.id ORDER BY captured_at, id LIMIT 1) AS source,
   (SELECT group_concat(DISTINCT taint) FROM evidence e WHERE e.item_id = items.id AND taint IS NOT NULL) AS taint,
-  origin_repository AS origin, provisional_at IS NOT NULL AS provisional`;
+  origin_repository AS origin, provisional_at IS NOT NULL AS provisional,
+  (origin_trust = 'owner' OR EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.author_role = 'owner')
+    OR EXISTS (SELECT 1 FROM audit_events a WHERE a.subject_id = items.id AND (a.action = 'proposal_approved'
+      OR (a.action = 'item_promoted' AND json_extract(a.metadata_json, '$.by') IN ('approved', 'triage', 'renewed'))))) AS owned`;
 /** Active items that do not read as expired: the only ones any recall shows. */
 const SELECT = `${COLUMNS} FROM items WHERE status = 'active' AND valid_to IS NULL AND NOT ${READS_EXPIRED}`;
 
@@ -192,6 +197,7 @@ interface Row {
   taint: string | null;
   origin: string | null;
   provisional: number;
+  owned: number;
   valid_from?: string;
   valid_to?: string | null;
 }
@@ -212,6 +218,7 @@ const visible = (rows: Row[]): Visible[] =>
     ...(r.taint === null ? {} : { taint: r.taint }),
     origin: r.origin,
     ...(r.provisional === 1 ? { provisional: true } : {}),
+    ...(r.owned === 1 ? { owned: true } : {}),
     ...(r.valid_from === undefined ? {} : { valid: { from: r.valid_from, to: r.valid_to ?? null } }),
   }));
 

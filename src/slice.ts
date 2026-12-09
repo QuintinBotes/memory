@@ -10,7 +10,7 @@ export const estimate = (text: string): number => Math.ceil(text.length / 4);
 const TYPE_POINTS: Record<string, number> = { hazard: 4, convention: 4, preference: 4, 'failure-pattern': 3, 'repair-recipe': 3, decision: 2, precedent: 1 };
 
 /**
- * Scope, support, helped minus wrong, type, then the newest reinforcement, and the id last: stored data only, no clock,
+ * Scope, support, whether the owner stated or approved it, helped minus wrong, type, then the newest reinforcement, and the id last: stored data only, no clock,
  * so the same store ranks the same. Without the value keys, captured items of equal scope and support were picked by
  * their id hash (#198).
  */
@@ -19,6 +19,7 @@ export function rank(items: Visible[]): Visible[] {
     (a, b) =>
       (SCOPE_POINTS[b.scope] ?? 0) - (SCOPE_POINTS[a.scope] ?? 0) ||
       b.support - a.support ||
+      (b.owned === true ? 1 : 0) - (a.owned === true ? 1 : 0) ||
       b.helped - b.wrong - (a.helped - a.wrong) ||
       (TYPE_POINTS[b.type] ?? 0) - (TYPE_POINTS[a.type] ?? 0) ||
       (a.reinforced > b.reinforced ? -1 : a.reinforced < b.reinforced ? 1 : 0) ||

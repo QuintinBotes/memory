@@ -1322,7 +1322,10 @@ var COLUMNS = `SELECT id, scope, type, statement, support, helped, wrong, contra
   coalesce(reinforced_at, valid_from) AS reinforced, anchors_json,
   (SELECT source_ref FROM evidence e WHERE e.item_id = items.id ORDER BY captured_at, id LIMIT 1) AS source,
   (SELECT group_concat(DISTINCT taint) FROM evidence e WHERE e.item_id = items.id AND taint IS NOT NULL) AS taint,
-  origin_repository AS origin, provisional_at IS NOT NULL AS provisional`;
+  origin_repository AS origin, provisional_at IS NOT NULL AS provisional,
+  (origin_trust = 'owner' OR EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.author_role = 'owner')
+    OR EXISTS (SELECT 1 FROM audit_events a WHERE a.subject_id = items.id AND (a.action = 'proposal_approved'
+      OR (a.action = 'item_promoted' AND json_extract(a.metadata_json, '$.by') IN ('approved', 'triage', 'renewed'))))) AS owned`;
 var SELECT = `${COLUMNS} FROM items WHERE status = 'active' AND valid_to IS NULL AND NOT ${READS_EXPIRED}`;
 function versions(asOf) {
   if (asOf === void 0) return { select: SELECT, at: [] };
@@ -1348,6 +1351,7 @@ var visible = (rows) => rows.map((r) => ({
   ...r.taint === null ? {} : { taint: r.taint },
   origin: r.origin,
   ...r.provisional === 1 ? { provisional: true } : {},
+  ...r.owned === 1 ? { owned: true } : {},
   ...r.valid_from === void 0 ? {} : { valid: { from: r.valid_from, to: r.valid_to ?? null } }
 }));
 var TENANT_SCOPE = "tenant = ? AND ((scope = 'repository' AND scope_key = ?) OR (scope = 'organisation' AND scope_key = ?))";
@@ -1476,7 +1480,7 @@ var estimate = (text5) => Math.ceil(text5.length / 4);
 var TYPE_POINTS = { hazard: 4, convention: 4, preference: 4, "failure-pattern": 3, "repair-recipe": 3, decision: 2, precedent: 1 };
 function rank2(items) {
   return [...items].sort(
-    (a, b) => (SCOPE_POINTS[b.scope] ?? 0) - (SCOPE_POINTS[a.scope] ?? 0) || b.support - a.support || b.helped - b.wrong - (a.helped - a.wrong) || (TYPE_POINTS[b.type] ?? 0) - (TYPE_POINTS[a.type] ?? 0) || (a.reinforced > b.reinforced ? -1 : a.reinforced < b.reinforced ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    (a, b) => (SCOPE_POINTS[b.scope] ?? 0) - (SCOPE_POINTS[a.scope] ?? 0) || b.support - a.support || (b.owned === true ? 1 : 0) - (a.owned === true ? 1 : 0) || b.helped - b.wrong - (a.helped - a.wrong) || (TYPE_POINTS[b.type] ?? 0) - (TYPE_POINTS[a.type] ?? 0) || (a.reinforced > b.reinforced ? -1 : a.reinforced < b.reinforced ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
 }
 function row(item) {
