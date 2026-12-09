@@ -6,12 +6,22 @@ const SCOPE_POINTS: Record<string, number> = { repository: 2, organisation: 1, p
 /** Estimated tokens: characters divided by four, rounded up. */
 export const estimate = (text: string): number => Math.ceil(text.length / 4);
 
-/** Scope, then support, then id: no clock and no counter, so the same store ranks the same. */
+/** Hazards and conventions say what to do or avoid; decisions and precedents record what happened (#198). */
+const TYPE_POINTS: Record<string, number> = { hazard: 4, convention: 4, preference: 4, 'failure-pattern': 3, 'repair-recipe': 3, decision: 2, precedent: 1 };
+
+/**
+ * Scope, support, helped minus wrong, type, then the newest reinforcement, and the id last: stored data only, no clock,
+ * so the same store ranks the same. Without the value keys, captured items of equal scope and support were picked by
+ * their id hash (#198).
+ */
 export function rank(items: Visible[]): Visible[] {
   return [...items].sort(
     (a, b) =>
       (SCOPE_POINTS[b.scope] ?? 0) - (SCOPE_POINTS[a.scope] ?? 0) ||
       b.support - a.support ||
+      b.helped - b.wrong - (a.helped - a.wrong) ||
+      (TYPE_POINTS[b.type] ?? 0) - (TYPE_POINTS[a.type] ?? 0) ||
+      (a.reinforced > b.reinforced ? -1 : a.reinforced < b.reinforced ? 1 : 0) ||
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
 }
