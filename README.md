@@ -172,7 +172,7 @@ the tenant it resolves to, whether this Claude Code config is bound to it, an
 automation session, the hooks the plugin registers, whether the MCP server
 answers, capture (enabled, a key or `claude` on PATH, and the last run from
 `logs/capture.jsonl`), recall (on, or off after two reverts),
-`pointOfAction`, the embedder and reranker when configured, the code anchor
+`pointOfAction`, `promptRecall`, the subagent types that get the slice, the embedder and reranker when configured, the code anchor
 provider, and how many items this repository and the person file hold, by
 status. `--json` prints one object per check with `id`, `status`, `detail`
 and `fix`.
@@ -180,6 +180,30 @@ and `fix`.
 It is read only: it writes no file, opens no store but the tenant bound here
 and the person file, and never prints an item's text. It exits 1 when any
 check fails.
+
+### Making every session read memory
+
+Once `memory doctor` is all `ok` or `off` in a repository, its sessions read
+memory without anyone calling a tool. What reaches them, and the switch for each:
+
+| Path | Default | Switch |
+|---|---|---|
+| The session slice, at start and after a compaction | on | `sessionBudget` |
+| The same slice for a subagent | `general-purpose` only | `subagentTypes` |
+| Items anchored where a file is read or edited | off | `pointOfAction` |
+| Items matching the owner's prompt | off | `promptRecall` |
+| Repair recipes for a failing command | on | none |
+| The `memory_search`, `memory_get` and `memory_related` tools | on | none |
+
+The switches are keys in `config.json` in the data directory. A session
+reads memory only through a Claude Code config that has the plugin installed
+and is bound to the tenant, so install and `memory init --bind` in every
+`CLAUDE_CONFIG_DIR` you start sessions with, and run `memory doctor` with each
+(its `binding` and `version` lines). A subagent type you rely on, such as a
+plugin's reviewer or implementer, gets nothing until it is listed in
+`subagentTypes`; `Explore`, `Plan` and Review Voice's agents never do.
+Sessions started by automation recall as any other; they only do not capture
+or propose unless `memory init --automation on`.
 
 ### Recall at the point of action
 

@@ -7942,6 +7942,8 @@ async function doctor(data, cwd, configDir, env = process.env) {
   checks.push(captureCheck(c, data, env));
   checks.push(c.recallOff !== void 0 ? fail("recall", `off since ${c.recallOff.at}: ${c.recallOff.reason}`, "memory init --recall on --confirm") : ok("recall", "on"));
   checks.push(c.pointOfAction === true ? ok("pointOfAction", "on") : off("pointOfAction", "off; items anchored to code appear only at session start", `set "pointOfAction": true in ${configPath(data)}`));
+  checks.push(c.promptRecall === true ? ok("promptRecall", "on") : off("promptRecall", "off; items that match the owner's prompt are not shown at the prompt", `set "promptRecall": true in ${configPath(data)}`));
+  checks.push(ok("subagents", `the slice reaches ${["general-purpose", ...c.subagentTypes ?? []].join(", ")}; any other agent type gets none until named in "subagentTypes" in ${configPath(data)}`));
   checks.push(...await embedderChecks(c, env));
   checks.push(anchorsCheck(c));
   const here = context.tenant === null || context.repository === null ? "" : `${context.repository}: ${counts(tenantFile(data, context.tenant), TENANT_SCOPE, context.tenant, context.repository, context.owner)}; `;
