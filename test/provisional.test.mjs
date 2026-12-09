@@ -143,3 +143,21 @@ test('share leaves provisional items out and counts them', () => {
   assert.equal(report.written, 0);
   assert.equal(report.withheld.provisional, 1);
 });
+
+test('#198 an item the owner stated or approved ranks before an agent capture of the same scope and support, even one marked helped', () => {
+  const s = setup();
+  capture(s, [LOCK]);
+  const [fb] = tools(s.acmeApi, s.data, s.configA, [['memory_feedback', { id: item(s, LOCK).id, signal: 'helped' }]]);
+  assert.equal(fb.isError, false, fb.text);
+  const MINE = 'Releases are cut from the main branch only';
+  assert.equal(cli(s, 'remember', '--', MINE).status, 0);
+  const rows = fenced(slice(s)).filter((l) => l.startsWith('- '));
+  assert.match(rows[0], new RegExp(MINE));
+  assert.match(rows[1], new RegExp(LOCK));
+  // Approving a capture is the owner's word too.
+  const OTHER = 'Migrations run in a transaction and are reversible by default';
+  capture(s, [OTHER], 's2');
+  cli(s, 'approve', item(s, OTHER).id);
+  const after = fenced(slice(s)).filter((l) => l.startsWith('- '));
+  assert.ok(after.findIndex((l) => l.includes(OTHER)) < after.findIndex((l) => l.includes(LOCK)), after.join('\n'));
+});
