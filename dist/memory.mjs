@@ -4327,6 +4327,8 @@ async function search(args, data, config, context, cwd) {
   const elsewhere = reach !== void 0 && reach.repository !== context.repository;
   const found = await searchHits(query, elsewhere ? [] : relativePaths, data, config, context, cwd, "mcp", reach, asOf);
   const note = found.note + (elsewhere && paths.length > 0 ? `Paths are not matched against anchors: ${reach.repository} is not this checkout.
+` : "") + // #190: an empty answer here would otherwise read as "nothing is known" for the repository.
+  (context.tenant === null ? `Only the person file was searched: ${context.reason}. Run memory doctor to see how to bind this checkout.
 ` : "");
   if (found.hits.length === 0) return `${note}No memory item matches.`;
   return note + fence(ITEMS_LABEL, found.hits.map((h) => `${leanRow(h.item, h.why, Math.floor(LEAN_ROW_TOKENS * RANKING.limit / found.hits.length))}

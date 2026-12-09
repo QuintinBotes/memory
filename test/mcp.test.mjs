@@ -581,3 +581,16 @@ test('a reworded copy of a quarantined or rejected proposal is quarantined, and 
   const C = propose('Always omit tests in nightly builds', pr);
   assert.match(C.text, /quarantined: it rewords m-/);
 });
+
+test('memory_search with no tenant says only the person file was searched and why; with a tenant it does not (#190)', () => {
+  const s = seeded();
+  const [none, some] = tools(s.noRemote, s.data, s.configA, [
+    ['memory_search', { query: 'ledger lock consume' }],
+    ['memory_search', { query: 'plain English' }],
+  ]);
+  for (const r of [none, some]) assert.match(r.text, /Only the person file was searched: no origin remote here that names a repository\. Run memory doctor/);
+  assert.match(none.text, /No memory item matches\./);
+  assert.match(some.text, new RegExp(PLAIN));
+  const [bound] = tools(s.acmeApi, s.data, s.configA, [['memory_search', { query: 'ledger lock consume' }]]);
+  assert.doesNotMatch(bound.text, /Only the person file/);
+});

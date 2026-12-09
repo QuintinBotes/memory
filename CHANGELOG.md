@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `memory_search` with no tenant bound says only the person file was searched, why, and to run `memory doctor`, instead of a bare "No memory item matches." (#190).
+
 - `memory doctor` reads the memory entry of a catalog marketplace for the version check, and reports `off` when the catalog pins no version, instead of failing (#182, #183).
 
 - `memory_get` and `memory_feedback` on a proposal say it waits for the owner in memory review, and whether it was quarantined, instead of "no item here" (#177, #180).
