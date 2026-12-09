@@ -203,3 +203,19 @@ test('#201 the plan memory init prints lists each recall path, on or off, and it
   assert.ok(plan.recall.some((l) => /^The owner's prompt: off \(promptRecall/.test(l)));
   assert.ok(plan.recall.some((l) => /^Reading or editing anchored code: off \(pointOfAction/.test(l)));
 });
+
+test('doctor reads a store an earlier release wrote, before anything migrates it, and leaves it as it was', () => {
+  const s = setup();
+  assert.equal(remember(s.acmeApi, s.data, s.configA, 'Releases are cut from main', '--scope', 'repository').status, 0);
+  for (const file of [join(s.data, 'tenants/acme.sqlite'), join(s.data, 'person.sqlite')]) {
+    const db = new DatabaseSync(file);
+    db.exec('ALTER TABLE items DROP COLUMN provisional_at; ALTER TABLE items DROP COLUMN seen; ALTER TABLE items DROP COLUMN pinned_at; PRAGMA user_version = 21; PRAGMA wal_checkpoint(TRUNCATE);');
+    db.close();
+  }
+  const r = doctor(s, s.acmeApi);
+  assert.doesNotMatch(r.stderr, /no such column/);
+  assert.match(line(r.stdout, 'items'), /acme\/api: 1 active/);
+  const after = new DatabaseSync(join(s.data, 'tenants/acme.sqlite'), { readOnly: true });
+  assert.equal(after.prepare('PRAGMA user_version').get().user_version, 21, 'doctor never migrates');
+  after.close();
+});

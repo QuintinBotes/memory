@@ -13,6 +13,7 @@ The consent plan is now version 19. It adds the `subagentTypes` category, which 
 
 Captured items now start provisional and stay out of the session slice until something shows they help. To move what earlier versions captured to the same footing, run `memory sweep --provisional --dry-run`, then without `--dry-run`; `memory sweep --dedupe` folds rewordings of the same claim.
 
+- `memory doctor` reads a store an earlier release wrote and nothing has opened for writing since, instead of failing on a column it does not have yet; it still never migrates it.
 - On Windows, the hooks no longer flash a console window: every process memory starts (the detached capture and anchor refresh, `claude -p`, `git`, `gh` and providers) is started with `windowsHide`.
 - `memory import --repo <owner/repo>` imports only the statements of that repository, so you can start with one while the tenant covers all of them.
 - Among items of the same scope and support, one the owner stated, approved, renewed or kept in triage ranks first in the session slice (#198).
