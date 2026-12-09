@@ -677,3 +677,20 @@ test('#178 #181 a topic description imports the body\'s first paragraph, keeps t
   assert.equal(byStatement(acme, 'The pager rota for acme/api lives in the wiki.').type, 'preference');
   assert.equal(byStatement(acme, 'Releases of acme/api are cut from the main branch only').type, 'convention', 'no frontmatter type keeps the default');
 });
+
+test('import --repo takes only the statements of that repository, so one can be started before the rest', () => {
+  const s = silos();
+  const dry = importSilos(s, '--repo', 'acme/api', '--dry-run');
+  assert.ok(dry.otherRepositories > 0, 'the person and beta statements are counted, not stored');
+  const report = importSilos(s, '--repo', 'acme/api');
+  const acme = items(s.data, 'tenants/acme.sqlite');
+  assert.ok(byStatement(acme, 'Releases of acme/api are cut from the main branch only'));
+  assert.ok(acme.every((r) => r.scope === 'repository' && r.scope_key === 'acme/api'));
+  assert.equal(existsSync(join(s.data, 'tenants/beta.sqlite')) ? items(s.data, 'tenants/beta.sqlite').length : 0, 0);
+  assert.equal(existsSync(join(s.data, 'person.sqlite')) ? items(s.data, 'person.sqlite').length : 0, 0);
+  // The rest, later: the full import adds them and leaves the acme/api ones as they are.
+  const rest = importSilos(s);
+  assert.equal(rest.proposed, 7 - report.proposed);
+  const bad = run(['import', '--repo', 'not a repo'], { cwd: s.base, data: s.data, config: s.configA });
+  assert.equal(bad.status, 2);
+});

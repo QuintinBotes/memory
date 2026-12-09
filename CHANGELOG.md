@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `memory import --repo <owner/repo>` imports only the statements of that repository, so you can start with one while the tenant covers all of them.
 - Among items of the same scope and support, one the owner stated, approved, renewed or kept in triage ranks first in the session slice (#198).
 - A capture that rewords an item of the same repository and type merges into it as evidence (five or more stemmed content words shared, overlap 0.6 or more, same numbers and negations), and `memory sweep --dedupe [--dry-run]` merges earlier repeats. A repeat that differs only by a negation is no longer merged (#199).
 - `memory init --declare <path>=<owner/repo> --confirm` declares the repository a checkout with no origin remote will become, so its items go to that repository's tenant; the plan shows it, `memory doctor` reports it, and a remote naming another repository leaves the checkout with no tenant until declared again. From a checkout with no tenant, `memory_search` with `repository` reads a repository of exactly one tenant this config is bound to (#191).

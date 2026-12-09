@@ -38,6 +38,8 @@ export interface ImportReport {
   rejectedBefore?: number;
   /** Proposals stored quarantined: text from a non-owner source that reads as an instruction. */
   quarantined?: number;
+  /** With --repo: statements of another repository, or of the person file, left out. */
+  otherRepositories?: number;
 }
 
 /** Where Orbit keeps a repository's lessons, relative to the checkout. */
@@ -116,7 +118,7 @@ function joins(parts: string[]): string[] {
   return parts.slice(1).reduce((names, part) => names.flatMap((n) => [`${n}-${part}`, `${n}.${part}`]), [parts[0]!]);
 }
 
-export function importSilos(config: Config, data: string, configDir: string, dryRun: boolean, orbit = false, shared?: SharedCheckout): ImportReport {
+export function importSilos(config: Config, data: string, configDir: string, dryRun: boolean, orbit = false, shared?: SharedCheckout, only?: string): ImportReport {
   const report: ImportReport = { dryRun, files: [], sources: [], danglingLinks: [], skippedFiles: [], refused: [], skippedNotes: 0 };
   const candidates: Candidate[] = [];
   const terms = organisationTerms(config, null);
@@ -269,6 +271,7 @@ export function importSilos(config: Config, data: string, configDir: string, dry
   const parsers = { rejections, standards: markdown, policy, notes } as const;
   for (const [checkout, silos] of Object.entries(shared !== undefined ? {} : (config.imports ?? {})).sort()) {
     const context = resolveContext(checkout, config, configDir);
+    if (only !== undefined && context.repository !== only) continue;
     if (orbit) {
       readOrbit(checkout, silos.orbit ?? ORBIT_STORE, context);
       continue;
@@ -341,6 +344,11 @@ export function importSilos(config: Config, data: string, configDir: string, dry
     }
   }
 
+  if (only !== undefined) {
+    const mine = candidates.filter((c) => c.scope === 'repository' && c.scopeKey === only);
+    report.otherRepositories = candidates.length - mine.length;
+    candidates.splice(0, candidates.length, ...mine);
+  }
   if (dryRun) return report;
   const counts = { proposed: 0, tombstones: 0, alreadyKnown: 0, rejectedBefore: 0, quarantined: 0, merged: 0, supersessions: 0 };
   // Tombstones first, so a statement rejected in one silo is not proposed from another.

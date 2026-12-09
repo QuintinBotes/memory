@@ -131,13 +131,14 @@ const USAGE = `usage: memory <command>
   report [--tenant <name>]
       rank each bound tenant's active items by helped minus wrong minus stale, then confidence, then id; items with
       no feedback are listed apart. Each tenant is read from its own store only; read only
-  import [--dry-run] [--orbit | --shared]
+  import [--dry-run] [--orbit | --shared] [--repo <[host/]owner/repo>]
       read the silos (each bound config's auto memory, Codex's memories under $CODEX_HOME or ~/.codex, and
       the files under "imports" in config.json) and store each statement as a proposal; with --dry-run, list the files and write nothing. With --orbit,
       read only each listed checkout's Orbit knowledge store (.orbit/knowledge.sqlite, or imports' "orbit" path),
       read-only: validated lessons, their contradictions and run-end failure fingerprints, as proposals. With
       --shared, read only this repository's .memory/shared.jsonl as committed at HEAD (never the working copy), each
-      line a proposal with team trust and the taint shared:<owner/repo>; refused in a repository of no tenant here
+      line a proposal with team trust and the taint shared:<owner/repo>; refused in a repository of no tenant here.
+      With --repo, only the statements of that repository, so you can start with one and import the rest later
   share [--dry-run] [--yes-non-interactive]
       write this repository's active, unquarantined repository items to .memory/shared.jsonl, one line each, the
       same bytes for the same store, for memory import --shared on another machine. Person, organisation and global
@@ -814,7 +815,10 @@ async function importCommand(args: string[], data: string): Promise<void> {
     console.log(JSON.stringify(importLinear(data, ctx.tenant, ctx.repository, values.workspace, values.project, values.linear, values.confirm === true)));
     return;
   }
-  if (values.workspace || values.project || values.confirm || values.tenant || values.repo) throw new Refusal('those mapping options require --linear',2);
+  if (values.workspace || values.project || values.confirm || values.tenant) throw new Refusal('those mapping options require --linear',2);
+  const only = values.repo === undefined ? undefined : repositoryKey(values.repo);
+  if (only === null) throw new Refusal(`--repo: ${values.repo} is not owner/repo or host/group/repo`, 2);
+  if (only !== undefined && (values.scf === true || values.shared === true)) throw new Refusal('--repo selects from the silos; --scf and --shared already read one repository', 2);
   if (values.scf === true) {
     if (values['dry-run'] === true || values.orbit === true || values.shared === true) throw new Refusal('usage: memory import --scf', 2);
     return scfImport(setUp(data), data, process.cwd());
@@ -830,7 +834,7 @@ async function importCommand(args: string[], data: string): Promise<void> {
     if (context.tenant === null || context.repository === null || top === undefined) throw new Refusal(`not imported: ${context.reason}`);
     shared = { top, tenant: context.tenant, repository: context.repository };
   }
-  console.log(JSON.stringify(importSilos(config, data, currentConfigDir(), dryRun, values.orbit === true, shared), null, 2));
+  console.log(JSON.stringify(importSilos(config, data, currentConfigDir(), dryRun, values.orbit === true, shared, only), null, 2));
   if (dryRun) console.error('Nothing was written. Run memory import without --dry-run to store these as proposals.');
 }
 
