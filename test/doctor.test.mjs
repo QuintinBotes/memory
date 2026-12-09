@@ -169,3 +169,15 @@ test('#182 #183 a catalog marketplace with no pinned version reads off, a pinned
   install('own');
   assert.match(line(doctor(s, s.acmeApi).stdout, 'version'), /^ok .*installed 0\.10\.0, as the own marketplace holds/);
 });
+
+test('#201 doctor shows whether prompt recall is on and which subagent types get the slice', () => {
+  const s = setup();
+  let r = doctor(s, s.acmeApi);
+  assert.match(line(r.stdout, 'promptRecall'), /^off\s+promptRecall/);
+  assert.match(fixOf(r.stdout, 'promptRecall'), /"promptRecall": true/);
+  assert.match(line(r.stdout, 'subagents'), /^ok\s+subagents\s+the slice reaches general-purpose;/);
+  editConfig(s, (c) => Object.assign(c, { promptRecall: true, subagentTypes: ['stack:scout'] }));
+  r = doctor(s, s.acmeApi);
+  assert.match(line(r.stdout, 'promptRecall'), /^ok\s+promptRecall\s+on/);
+  assert.match(line(r.stdout, 'subagents'), /general-purpose, stack:scout;/);
+});

@@ -230,6 +230,9 @@ export async function doctor(data: string, cwd: string, configDir: string, env: 
   checks.push(captureCheck(c, data, env));
   checks.push(c.recallOff !== undefined ? fail('recall', `off since ${c.recallOff.at}: ${c.recallOff.reason}`, 'memory init --recall on --confirm') : ok('recall', 'on'));
   checks.push(c.pointOfAction === true ? ok('pointOfAction', 'on') : off('pointOfAction', 'off; items anchored to code appear only at session start', `set "pointOfAction": true in ${configPath(data)}`));
+  checks.push(c.promptRecall === true ? ok('promptRecall', 'on') : off('promptRecall', "off; items that match the owner's prompt are not shown at the prompt", `set "promptRecall": true in ${configPath(data)}`));
+  // Which subagents get the slice is otherwise invisible (#201).
+  checks.push(ok('subagents', `the slice reaches ${['general-purpose', ...(c.subagentTypes ?? [])].join(', ')}; any other agent type gets none until named in "subagentTypes" in ${configPath(data)}`));
   checks.push(...(await embedderChecks(c, env)));
   checks.push(anchorsCheck(c));
 
