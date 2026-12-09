@@ -79,6 +79,22 @@ memory init --tenant 'personal=your-login/*' --tenant 'acme=acme/*' --bind perso
 memory init --tenant 'personal=your-login/*' --tenant 'acme=acme/*' --bind personal,acme --confirm
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+function memory { $cfg = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { "$HOME\.claude" }; node "$cfg\plugins\marketplaces\memory\dist\memory.mjs" @args }
+memory init --tenant 'personal=your-login/*' --tenant 'acme=acme/*' --bind personal,acme
+memory init --tenant 'personal=your-login/*' --tenant 'acme=acme/*' --bind personal,acme --confirm
+```
+
+The function lasts for that terminal only. To keep it, add the line to
+`~/.bashrc` or `~/.zshrc`, or on Windows to the file `$PROFILE` names
+(`notepad $PROFILE`). In PowerShell, quote a lone `'--'`, as in
+`memory remember '--' 'Releases are cut from main'`: PowerShell drops a bare
+`--` before it reaches memory. When Claude Code asks whether to trust the
+plugin, say yes: its hooks run `node` on the same `dist/memory.mjs`, and
+memory recalls and captures nothing without them.
+
 The first command prints the plan: tenants, the hosts they name, bindings,
 what is stored, where, and for how long. The second saves it. Changing tenants, bindings or opt-ins
 later makes memory inert until you confirm the new plan. A release that adds
@@ -325,7 +341,7 @@ Claude Code permissions.
 
 Data lives in `~/Library/Application Support/claude-code-memory` on macOS,
 `$XDG_DATA_HOME/claude-code-memory` (or `~/.local/share/claude-code-memory`)
-on Linux, or wherever `MEMORY_DATA_DIR` points: `config.json`, one
+on Linux, `%APPDATA%\claude-code-memory` on Windows, or wherever `MEMORY_DATA_DIR` points: `config.json`, one
 `tenants/<name>.sqlite` per tenant, and `person.sqlite`.
 
 ### Failures and reverts become proposals
