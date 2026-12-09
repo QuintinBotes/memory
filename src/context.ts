@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { runProgram } from './provider/run.ts';
 import type { Config } from './config.ts';
 
@@ -9,6 +10,8 @@ export interface Context {
   tenant: string | null;
   /** Why the tenant is null, for messages. */
   reason: string;
+  /** The checkout's top, when its repository comes from a declaration (#191) rather than its remote. */
+  declared?: string;
 }
 
 /** The variables that point git at a repository other than the working directory's. */
@@ -73,22 +76,37 @@ export function matchingTenants(config: Config, repository: string): string[] {
     .sort();
 }
 
+/** The realpath of the top of the checkout `cwd` is in, or null outside one. */
+export function checkoutTop(cwd: string): string | null {
+  const top = git(cwd, 'rev-parse', '--show-toplevel')?.trim();
+  return top === undefined || top === '' ? null : realpathSync(top);
+}
+
 /**
  * Fails closed: no remote, a host no tenant pattern names, no matching tenant,
  * two matching tenants, or a tenant not bound to this Claude Code config all
- * mean no tenant.
+ * mean no tenant. A checkout with no origin remote takes the repository the
+ * owner declared for it (#191); one whose remote names another repository than
+ * its declaration gets no tenant until the owner declares again.
  */
 export function resolveContext(cwd: string, config: Config, configDir: string): Context {
   // The configured value, not `remote get-url`, which applies url.*.insteadOf
   // rewrites and could make one host's checkout read as another's.
   const url = git(cwd, 'config', '--get', 'remote.origin.url');
-  const repository = url === null ? null : parseRemote(url);
+  const remote = url === null ? null : parseRemote(url);
+  // A hook pays for the second git call only once the owner has declared some checkout.
+  const top = config.declared === undefined ? null : checkoutTop(cwd);
+  const declared = top === null ? undefined : config.declared?.[top];
+  if (declared !== undefined && url !== null && remote !== declared) {
+    return { repository: null, owner: null, tenant: null, reason: `${top} is declared as ${declared}, but its origin remote is ${url.trim()}; memory init --declare ${top}=${remote ?? '<owner/repo>'} --confirm updates the declaration` };
+  }
+  const repository = remote ?? declared ?? null;
   if (repository === null) return { repository: null, owner: null, tenant: null, reason: 'no origin remote here that names a repository' };
   const host = hostOf(repository);
   if (host !== 'github.com' && !Object.values(config.tenants).some((patterns) => patterns.some((p) => hostOf(p) === host))) {
     return { repository: null, owner: null, tenant: null, reason: `no tenant pattern names the host ${host}` };
   }
-  const base = { repository, owner: ownerOf(repository) };
+  const base = { repository, owner: ownerOf(repository), ...(url === null ? { declared: top! } : {}) };
   const tenants = matchingTenants(config, repository);
   if (tenants.length === 0) return { ...base, tenant: null, reason: `${repository} matches no tenant` };
   if (tenants.length > 1) return { ...base, tenant: null, reason: `${repository} matches more than one tenant` };
@@ -103,15 +121,23 @@ export function resolveContext(cwd: string, config: Config, configDir: string): 
 export type Reach = { repository: string } | 'all';
 
 /**
- * The repository a `--repo` or `repository` filter names, or why it may not be read. Only a repository of the tenant bound
- * here is reachable: `matchingTenants` must return exactly that tenant. The refusal names no other tenant, and nothing is
- * opened to decide it. `malformed` marks a value that is not a repository name at all, a usage error.
+ * The repository a `--repo` or `repository` filter names, and the tenant whose file holds it, or why it may not be read.
+ * Only a repository of the tenant bound here is reachable: `matchingTenants` must return exactly that tenant. With no
+ * tenant here and `configDir` given (memory_search, #191), a repository that matches exactly one tenant this config is
+ * bound to is reachable too. The refusal names no other tenant, and nothing is opened to decide it. `malformed` marks a
+ * value that is not a repository name at all, a usage error.
  */
-export function filterRepository(config: Config, context: Context, value: string): { repository: string } | { reason: string; malformed: boolean } {
+export function filterRepository(config: Config, context: Context, value: string, configDir?: string): { repository: string; tenant: string } | { reason: string; malformed: boolean } {
   const repository = repositoryKey(value);
   if (repository === null) return { reason: `${value} is not owner/repo or host/group/repo`, malformed: true };
-  if (context.tenant === null) return { reason: `no tenant is bound here, so there is no repository to filter by; only the person file can be read`, malformed: false };
   const tenants = matchingTenants(config, repository);
+  if (context.tenant === null) {
+    if (configDir === undefined) return { reason: `no tenant is bound here, so there is no repository to filter by; only the person file can be read`, malformed: false };
+    if (tenants.length !== 1 || !(config.configs[configDir] ?? []).includes(tenants[0]!)) {
+      return { reason: `no tenant is bound here, and ${repository} is not a repository of exactly one tenant this Claude Code config is bound to, so it cannot be read from here`, malformed: false };
+    }
+    return { repository, tenant: tenants[0]! };
+  }
   if (tenants.length !== 1 || tenants[0] !== context.tenant) return { reason: `${repository} is not a repository of the tenant bound here, so it cannot be read from here`, malformed: false };
-  return { repository };
+  return { repository, tenant: context.tenant };
 }

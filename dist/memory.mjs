@@ -2,8 +2,8 @@
 
 // src/cli.ts
 import { spawn as spawn2 } from "node:child_process";
-import { existsSync as existsSync15, readFileSync as readFileSync19, readdirSync as readdirSync4, realpathSync as realpathSync8, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
-import { basename as basename4, isAbsolute as isAbsolute9, join as join20, normalize as normalize4 } from "node:path";
+import { existsSync as existsSync15, readFileSync as readFileSync19, readdirSync as readdirSync4, realpathSync as realpathSync9, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { basename as basename4, isAbsolute as isAbsolute9, join as join20, normalize as normalize4, resolve as resolve7 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 import { parseArgs as parseArgs2 } from "node:util";
 
@@ -180,6 +180,123 @@ function codexMemory(name, text5) {
 var symbolPath = (symbol) => SYMBOL_KEY.exec(symbol)[1];
 var inside = (path) => !isAbsolute(path) && !normalize(path).split(/[\\/]/).includes("..");
 
+// src/context.ts
+import { realpathSync } from "node:fs";
+
+// src/provider/run.ts
+import { spawnSync } from "node:child_process";
+var PROVIDER_TIMEOUT_MS = 5e3;
+var PROVIDER_MAX_OUTPUT = 4 * 1024 * 1024;
+function runProvider(command, cwd, request, timeoutMs = PROVIDER_TIMEOUT_MS) {
+  const [program, ...args] = command;
+  const r = spawnSync(program, args, {
+    cwd,
+    env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "" },
+    input: `${JSON.stringify(request)}
+`,
+    encoding: "utf8",
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
+    maxBuffer: PROVIDER_MAX_OUTPUT,
+    stdio: ["pipe", "pipe", "ignore"]
+  });
+  if (r.error !== void 0) return { ok: false, reason: `${program} ${r.error.code === "ETIMEDOUT" ? `did not answer within ${timeoutMs} ms` : `failed: ${r.error.message}`}` };
+  if (r.status !== 0) return { ok: false, reason: `${program} exited ${r.status ?? "by signal"}` };
+  return { ok: true, stdout: r.stdout };
+}
+var modelTimeoutMs = (env = process.env) => env["MEMORY_TEST_HARNESS"] === "1" && env["MEMORY_PROGRAM_TIMEOUT_MS"] !== void 0 ? programTimeoutMs(env) : 12e4;
+var PASS_THROUGH = ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"];
+var PROGRAM_MAX_OUTPUT = 64 * 1024 * 1024;
+var programTimeoutMs = (env = process.env) => {
+  const n = Number(env["MEMORY_PROGRAM_TIMEOUT_MS"]);
+  return env["MEMORY_TEST_HARNESS"] === "1" && Number.isInteger(n) ? Math.min(15e3, Math.max(100, n)) : 15e3;
+};
+function runProgram(program, args, cwd, extra = {}) {
+  const env = { ...extra };
+  for (const k of PASS_THROUGH) if (process.env[k] !== void 0) env[k] = process.env[k];
+  const r = spawnSync(program, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: programTimeoutMs(), killSignal: "SIGKILL", maxBuffer: PROGRAM_MAX_OUTPUT });
+  if (r.error !== void 0) return { stdout: null, error: r.error, missing: r.error.code === "ENOENT" };
+  return { stdout: r.status === 0 ? r.stdout : null };
+}
+
+// src/context.ts
+var REPOSITORY_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"];
+function git(cwd, ...args) {
+  const r = runProgram("git", args, cwd, { GIT_TERMINAL_PROMPT: "0" });
+  if (r.error !== void 0 && r.missing !== true) throw r.error;
+  return r.stdout;
+}
+var OWNER = /^[a-z0-9][a-z0-9-]*$/;
+var HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+var GROUP = /^[a-z0-9_][a-z0-9_.-]*$/;
+var NAME = /^[a-z0-9._-]+$/;
+function repositoryKey(value) {
+  const parts2 = value.trim().toLowerCase().split("/");
+  const github = parts2[0] === "github.com";
+  if (github) parts2.shift();
+  const name = parts2.at(-1);
+  const ok2 = parts2.length === 2 ? OWNER.test(parts2[0]) : !github && parts2.length > 2 && HOST.test(parts2[0]) && parts2.slice(1, -1).every((g) => GROUP.test(g));
+  return ok2 && NAME.test(name) && name !== "." && name !== ".." ? parts2.join("/") : null;
+}
+var hostOf = (key2) => key2.split("/").length > 2 ? key2.split("/")[0].toLowerCase() : "github.com";
+var ownerOf = (repository) => repository.slice(0, repository.lastIndexOf("/"));
+function parseRemote(url) {
+  const m = /^(?:https:\/\/(?:[^@/]+@)?([^/:@]+)\/|git@([^/:@]+):|ssh:\/\/git@([^/:@]+)\/)(.+?)(?:\.git)?\/?$/.exec(url.trim());
+  return m === null ? null : repositoryKey(`${m[1] ?? m[2] ?? m[3]}/${m[4]}`);
+}
+var full = (key2) => key2.split("/").length === 2 ? `github.com/${key2}` : key2;
+function matchingTenants(config, repository) {
+  const repo = full(repository);
+  return Object.keys(config.tenants).filter(
+    (name) => (config.tenants[name] ?? []).some((pattern) => {
+      const p = full(pattern.toLowerCase());
+      return p.endsWith("/*") ? repo.startsWith(p.slice(0, -1)) : repo === p;
+    })
+  ).sort();
+}
+function checkoutTop(cwd) {
+  const top = git(cwd, "rev-parse", "--show-toplevel")?.trim();
+  return top === void 0 || top === "" ? null : realpathSync(top);
+}
+function resolveContext(cwd, config, configDir) {
+  const url = git(cwd, "config", "--get", "remote.origin.url");
+  const remote = url === null ? null : parseRemote(url);
+  const top = config.declared === void 0 ? null : checkoutTop(cwd);
+  const declared = top === null ? void 0 : config.declared?.[top];
+  if (declared !== void 0 && url !== null && remote !== declared) {
+    return { repository: null, owner: null, tenant: null, reason: `${top} is declared as ${declared}, but its origin remote is ${url.trim()}; memory init --declare ${top}=${remote ?? "<owner/repo>"} --confirm updates the declaration` };
+  }
+  const repository = remote ?? declared ?? null;
+  if (repository === null) return { repository: null, owner: null, tenant: null, reason: "no origin remote here that names a repository" };
+  const host = hostOf(repository);
+  if (host !== "github.com" && !Object.values(config.tenants).some((patterns) => patterns.some((p) => hostOf(p) === host))) {
+    return { repository: null, owner: null, tenant: null, reason: `no tenant pattern names the host ${host}` };
+  }
+  const base2 = { repository, owner: ownerOf(repository), ...url === null ? { declared: top } : {} };
+  const tenants = matchingTenants(config, repository);
+  if (tenants.length === 0) return { ...base2, tenant: null, reason: `${repository} matches no tenant` };
+  if (tenants.length > 1) return { ...base2, tenant: null, reason: `${repository} matches more than one tenant` };
+  const tenant = tenants[0];
+  if (!(config.configs[configDir] ?? []).includes(tenant)) {
+    return { ...base2, tenant: null, reason: `this Claude Code config is not bound to tenant ${tenant}` };
+  }
+  return { ...base2, tenant, reason: "" };
+}
+function filterRepository(config, context, value, configDir) {
+  const repository = repositoryKey(value);
+  if (repository === null) return { reason: `${value} is not owner/repo or host/group/repo`, malformed: true };
+  const tenants = matchingTenants(config, repository);
+  if (context.tenant === null) {
+    if (configDir === void 0) return { reason: `no tenant is bound here, so there is no repository to filter by; only the person file can be read`, malformed: false };
+    if (tenants.length !== 1 || !(config.configs[configDir] ?? []).includes(tenants[0])) {
+      return { reason: `no tenant is bound here, and ${repository} is not a repository of exactly one tenant this Claude Code config is bound to, so it cannot be read from here`, malformed: false };
+    }
+    return { repository, tenant: tenants[0] };
+  }
+  if (tenants.length !== 1 || tenants[0] !== context.tenant) return { reason: `${repository} is not a repository of the tenant bound here, so it cannot be read from here`, malformed: false };
+  return { repository, tenant: context.tenant };
+}
+
 // src/config.ts
 var EMBEDDING_PROVIDERS = ["ollama", "voyage", "fake"];
 var DEFAULT_CAPTURE = { enabled: true, model: "haiku", localModel: "", url: "http://127.0.0.1:11434", maxCandidates: 5, apiModel: "claude-haiku-5-5", maxCallsPerDay: 100, maxTokensPerDay: 2e6, skipTainted: false };
@@ -303,6 +420,10 @@ function loadConfig(data) {
       throw new ConfigError('transcriptModel must be {"url"?: an http(s) address without credentials, "model"?: a name, "command"?: [absolute program path, arguments...]}');
     }
   }
+  const declared = c.declared;
+  if (declared !== void 0 && !(typeof declared === "object" && declared !== null && !Array.isArray(declared) && Object.entries(declared).every(([path2, repo]) => isAbsolute2(path2) && typeof repo === "string" && repositoryKey(repo) === repo))) {
+    throw new ConfigError("declared must map a checkout's absolute path to the owner/repo or host/group/repo it will become");
+  }
   const off2 = c.recallOff;
   if (off2 !== void 0 && !(typeof off2 === "object" && off2 !== null && typeof off2.reason === "string" && typeof off2.at === "string")) {
     throw new ConfigError("recallOff must be { reason: text, at: a time }");
@@ -325,6 +446,7 @@ function loadConfig(data) {
     ...impact2 !== void 0 ? { impactProvider: impact2 } : {},
     ...scf !== void 0 ? { scf } : {},
     ...tm !== void 0 ? { transcriptModel: tm } : {},
+    ...declared !== void 0 ? { declared } : {},
     ...off2 !== void 0 ? { recallOff: off2 } : {}
   };
 }
@@ -345,7 +467,9 @@ function planHash(config) {
     // Only when on, so a consent given before this existed still holds.
     ...config.automation === true ? { automation: true } : {},
     // Likewise: a destination for a tenant's items needs the owner's yes.
-    ...config.scf !== void 0 && Object.keys(config.scf).length > 0 ? { scf: sorted(Object.fromEntries(Object.entries(config.scf).map(([k, v]) => [k, [v.url]]))) } : {}
+    ...config.scf !== void 0 && Object.keys(config.scf).length > 0 ? { scf: sorted(Object.fromEntries(Object.entries(config.scf).map(([k, v]) => [k, [v.url]]))) } : {},
+    // And a declaration, which decides the tenant a checkout's items go to.
+    ...config.declared !== void 0 && Object.keys(config.declared).length > 0 ? { declared: sorted(Object.fromEntries(Object.entries(config.declared).map(([k, v]) => [k, [v]]))) } : {}
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -358,104 +482,6 @@ function organisationTerms(config, repository) {
   }
   if (repository !== null) for (const part of repository.split("/")) terms.add(part);
   return [...terms];
-}
-
-// src/provider/run.ts
-import { spawnSync } from "node:child_process";
-var PROVIDER_TIMEOUT_MS = 5e3;
-var PROVIDER_MAX_OUTPUT = 4 * 1024 * 1024;
-function runProvider(command, cwd, request, timeoutMs = PROVIDER_TIMEOUT_MS) {
-  const [program, ...args] = command;
-  const r = spawnSync(program, args, {
-    cwd,
-    env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "" },
-    input: `${JSON.stringify(request)}
-`,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-    maxBuffer: PROVIDER_MAX_OUTPUT,
-    stdio: ["pipe", "pipe", "ignore"]
-  });
-  if (r.error !== void 0) return { ok: false, reason: `${program} ${r.error.code === "ETIMEDOUT" ? `did not answer within ${timeoutMs} ms` : `failed: ${r.error.message}`}` };
-  if (r.status !== 0) return { ok: false, reason: `${program} exited ${r.status ?? "by signal"}` };
-  return { ok: true, stdout: r.stdout };
-}
-var modelTimeoutMs = (env = process.env) => env["MEMORY_TEST_HARNESS"] === "1" && env["MEMORY_PROGRAM_TIMEOUT_MS"] !== void 0 ? programTimeoutMs(env) : 12e4;
-var PASS_THROUGH = ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"];
-var PROGRAM_MAX_OUTPUT = 64 * 1024 * 1024;
-var programTimeoutMs = (env = process.env) => {
-  const n = Number(env["MEMORY_PROGRAM_TIMEOUT_MS"]);
-  return env["MEMORY_TEST_HARNESS"] === "1" && Number.isInteger(n) ? Math.min(15e3, Math.max(100, n)) : 15e3;
-};
-function runProgram(program, args, cwd, extra = {}) {
-  const env = { ...extra };
-  for (const k of PASS_THROUGH) if (process.env[k] !== void 0) env[k] = process.env[k];
-  const r = spawnSync(program, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: programTimeoutMs(), killSignal: "SIGKILL", maxBuffer: PROGRAM_MAX_OUTPUT });
-  if (r.error !== void 0) return { stdout: null, error: r.error, missing: r.error.code === "ENOENT" };
-  return { stdout: r.status === 0 ? r.stdout : null };
-}
-
-// src/context.ts
-var REPOSITORY_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"];
-function git(cwd, ...args) {
-  const r = runProgram("git", args, cwd, { GIT_TERMINAL_PROMPT: "0" });
-  if (r.error !== void 0 && r.missing !== true) throw r.error;
-  return r.stdout;
-}
-var OWNER = /^[a-z0-9][a-z0-9-]*$/;
-var HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
-var GROUP = /^[a-z0-9_][a-z0-9_.-]*$/;
-var NAME = /^[a-z0-9._-]+$/;
-function repositoryKey(value) {
-  const parts2 = value.trim().toLowerCase().split("/");
-  const github = parts2[0] === "github.com";
-  if (github) parts2.shift();
-  const name = parts2.at(-1);
-  const ok2 = parts2.length === 2 ? OWNER.test(parts2[0]) : !github && parts2.length > 2 && HOST.test(parts2[0]) && parts2.slice(1, -1).every((g) => GROUP.test(g));
-  return ok2 && NAME.test(name) && name !== "." && name !== ".." ? parts2.join("/") : null;
-}
-var hostOf = (key2) => key2.split("/").length > 2 ? key2.split("/")[0].toLowerCase() : "github.com";
-var ownerOf = (repository) => repository.slice(0, repository.lastIndexOf("/"));
-function parseRemote(url) {
-  const m = /^(?:https:\/\/(?:[^@/]+@)?([^/:@]+)\/|git@([^/:@]+):|ssh:\/\/git@([^/:@]+)\/)(.+?)(?:\.git)?\/?$/.exec(url.trim());
-  return m === null ? null : repositoryKey(`${m[1] ?? m[2] ?? m[3]}/${m[4]}`);
-}
-var full = (key2) => key2.split("/").length === 2 ? `github.com/${key2}` : key2;
-function matchingTenants(config, repository) {
-  const repo = full(repository);
-  return Object.keys(config.tenants).filter(
-    (name) => (config.tenants[name] ?? []).some((pattern) => {
-      const p = full(pattern.toLowerCase());
-      return p.endsWith("/*") ? repo.startsWith(p.slice(0, -1)) : repo === p;
-    })
-  ).sort();
-}
-function resolveContext(cwd, config, configDir) {
-  const url = git(cwd, "config", "--get", "remote.origin.url");
-  const repository = url === null ? null : parseRemote(url);
-  if (repository === null) return { repository: null, owner: null, tenant: null, reason: "no origin remote here that names a repository" };
-  const host = hostOf(repository);
-  if (host !== "github.com" && !Object.values(config.tenants).some((patterns) => patterns.some((p) => hostOf(p) === host))) {
-    return { repository: null, owner: null, tenant: null, reason: `no tenant pattern names the host ${host}` };
-  }
-  const base2 = { repository, owner: ownerOf(repository) };
-  const tenants = matchingTenants(config, repository);
-  if (tenants.length === 0) return { ...base2, tenant: null, reason: `${repository} matches no tenant` };
-  if (tenants.length > 1) return { ...base2, tenant: null, reason: `${repository} matches more than one tenant` };
-  const tenant = tenants[0];
-  if (!(config.configs[configDir] ?? []).includes(tenant)) {
-    return { ...base2, tenant: null, reason: `this Claude Code config is not bound to tenant ${tenant}` };
-  }
-  return { ...base2, tenant, reason: "" };
-}
-function filterRepository(config, context, value) {
-  const repository = repositoryKey(value);
-  if (repository === null) return { reason: `${value} is not owner/repo or host/group/repo`, malformed: true };
-  if (context.tenant === null) return { reason: `no tenant is bound here, so there is no repository to filter by; only the person file can be read`, malformed: false };
-  const tenants = matchingTenants(config, repository);
-  if (tenants.length !== 1 || tenants[0] !== context.tenant) return { reason: `${repository} is not a repository of the tenant bound here, so it cannot be read from here`, malformed: false };
-  return { repository };
 }
 
 // src/redact/redact.ts
@@ -1744,6 +1770,7 @@ function buildConsentPlan(config, storageLocation) {
     optIns: { ...config.optIns },
     automationSessions: config.automation === true,
     scfDestinations: Object.fromEntries(Object.entries(config.scf ?? {}).map(([tenant, { url }]) => [tenant, url])),
+    declared: { ...config.declared },
     storageLocation,
     recall: [
       `Session start and after a compaction: ${config.recallOff === void 0 ? "on" : "off after two reverts (memory init --recall on)"}, within sessionBudget tokens`,
@@ -1889,7 +1916,7 @@ async function refreshAnchors(db, tenant, repository, cwd, provider, lock, { lim
     if (!changes.has(snapshot2)) changes.set(snapshot2, await changesSince(provider, snapshot2));
     return changes.get(snapshot2);
   };
-  async function resolve7(a, c, undone) {
+  async function resolve8(a, c, undone) {
     if (c.sinceFound && (c.snapshot === a.snapshot || !c.files.includes(a.path))) return { kind: "keep" };
     const { symbol, snapshot: snapshot2, commit: at3 } = await resolveKey(provider, a.symbol);
     if (symbol !== null) {
@@ -1939,7 +1966,7 @@ async function refreshAnchors(db, tenant, repository, cwd, provider, lock, { lim
       const c = await since(a.snapshot);
       current.push(c.snapshot);
       try {
-        const o = await resolve7(a, c, undone);
+        const o = await resolve8(a, c, undone);
         if (o.kind !== "keep") attempts++;
         outcomes2.push(o);
       } catch (error) {
@@ -2095,7 +2122,7 @@ async function adoptCandidate(db, id, key2, cwd, provider, lock) {
 
 // src/store/filesystem.ts
 import { execFileSync } from "node:child_process";
-import { existsSync as existsSync2, readFileSync as readFileSync4, realpathSync } from "node:fs";
+import { existsSync as existsSync2, readFileSync as readFileSync4, realpathSync as realpathSync2 } from "node:fs";
 import { dirname as dirname3, resolve as resolve2, sep } from "node:path";
 var NETWORK_TYPES = /^(nfs\d*|cifs|smb\w*|smbfs|afpfs|afs|ncpfs|webdav|davfs\w*|9p|fuse\.(sshfs|davfs\w*|rclone)|sshfs|ceph|glusterfs|lustre)$/i;
 function parseMounts(table) {
@@ -2128,7 +2155,7 @@ function mountTable() {
 function networkFilesystem(dir) {
   let probe = resolve2(dir);
   while (!existsSync2(probe) && dirname3(probe) !== probe) probe = dirname3(probe);
-  const type = mountTypeOf(realpathSync(probe), mountTable());
+  const type = mountTypeOf(realpathSync2(probe), mountTable());
   return type !== void 0 && NETWORK_TYPES.test(type) ? type : void 0;
 }
 
@@ -2438,7 +2465,7 @@ function sweepIfDue(db, now = Date.now()) {
 
 // src/instructions.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
-import { chmodSync, existsSync as existsSync3, lstatSync, readFileSync as readFileSync6, readdirSync, realpathSync as realpathSync2, renameSync as renameSync2, statSync as statSync2, unlinkSync as unlinkSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { chmodSync, existsSync as existsSync3, lstatSync, readFileSync as readFileSync6, readdirSync, realpathSync as realpathSync3, renameSync as renameSync2, statSync as statSync2, unlinkSync as unlinkSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { basename, dirname as dirname5, isAbsolute as isAbsolute3, join as join4, relative, resolve as resolve3, sep as sep2 } from "node:path";
 var ROOT_FILES = ["AGENTS.md", "GEMINI.md", ".github/copilot-instructions.md"];
@@ -2452,8 +2479,8 @@ var PROMOTABLE = /* @__PURE__ */ new Set(["convention", "preference", "decision"
 var inside3 = (root2, path) => path === root2 || path.startsWith(root2.endsWith(sep2) ? root2 : root2 + sep2);
 function readInside(path, root2) {
   try {
-    const real = realpathSync2(path);
-    if (!inside3(realpathSync2(root2), real) || !statSync2(real).isFile()) return null;
+    const real = realpathSync3(path);
+    if (!inside3(realpathSync3(root2), real) || !statSync2(real).isFile()) return null;
     return readFileSync6(real).subarray(0, MAX_BYTES).toString("utf8");
   } catch {
     return null;
@@ -2570,7 +2597,7 @@ function loadInstructions(cwd, configDir, extra = []) {
       const path = join4(top, entry);
       let dir;
       try {
-        dir = statSync2(path).isDirectory() && inside3(realpathSync2(top), realpathSync2(path));
+        dir = statSync2(path).isDirectory() && inside3(realpathSync3(top), realpathSync3(path));
       } catch {
         continue;
       }
@@ -2660,8 +2687,8 @@ function writableTarget(ins, file) {
     return file;
   }
   if (ins.top === null) throw new Error(`${name} is not inside a repository; nothing was written`);
-  const real = existsSync3(file) ? realpathSync2(file) : join4(realpathSync2(dirname5(file)), basename(file));
-  if (!inside3(realpathSync2(ins.top), real)) throw new Error(`${name} resolves outside the repository; nothing was written`);
+  const real = existsSync3(file) ? realpathSync3(file) : join4(realpathSync3(dirname5(file)), basename(file));
+  if (!inside3(realpathSync3(ins.top), real)) throw new Error(`${name} resolves outside the repository; nothing was written`);
   return real;
 }
 function readWhole(path, name) {
@@ -2817,7 +2844,7 @@ function fuse(items, similarity2, ranked) {
 
 // src/capture/capture.ts
 import { createHash as createHash4 } from "node:crypto";
-import { appendFileSync as appendFileSync3, openSync as openSync2, closeSync as closeSync2, fstatSync, constants, realpathSync as realpathSync3, existsSync as existsSync6, mkdirSync as mkdirSync6, readFileSync as readFileSync9, renameSync as renameSync3, statSync as statSync3, unlinkSync as unlinkSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { appendFileSync as appendFileSync3, openSync as openSync2, closeSync as closeSync2, fstatSync, constants, realpathSync as realpathSync4, existsSync as existsSync6, mkdirSync as mkdirSync6, readFileSync as readFileSync9, renameSync as renameSync3, statSync as statSync3, unlinkSync as unlinkSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { basename as basename3, dirname as dirname8, join as join7 } from "node:path";
 
 // src/store/db.ts
@@ -3845,7 +3872,7 @@ function keepCandidates(db, context, candidates, from2) {
   return { saved, merged, queued, episodic: episodes };
 }
 async function captureLocked(data, config, context, path, session, input2) {
-  const canonicalPath = realpathSync3(path);
+  const canonicalPath = realpathSync4(path);
   const log = readLog(canonicalPath);
   if (log === null) {
     const skipped = `${basename3(path)}: unknown log format`;
@@ -4139,7 +4166,7 @@ async function embedAfterWrite(db, config, tenant) {
 
 // src/recall/semantic.ts
 function storeFiles(data, context) {
-  const tenant = context.tenant !== null && context.repository !== null && context.owner !== null ? [tenantFile(data, context.tenant)] : [];
+  const tenant = context.tenant !== null ? [tenantFile(data, context.tenant)] : [];
   return [...tenant, personFile(data)];
 }
 async function similarities(data, context, config, query, items) {
@@ -4271,13 +4298,13 @@ function visibleItems(data, context, cwd, terms = [], busyMs = WRITE_BUSY_MS, wi
   const other = reach !== void 0 && reach !== "all" && reach.repository !== context.repository;
   const instructions = withheld === null || other ? null : loadInstructions(cwd, currentConfigDir(), loadConfig(data)?.instructionFiles);
   const add = (items, matches2) => void out.push(...withTextRatio(items, matches2));
-  if (context.tenant !== null && context.repository !== null && context.owner !== null) {
+  const named = reach !== void 0 && reach !== "all" ? reach.repository : void 0;
+  if (context.tenant !== null && (named !== void 0 || context.repository !== null && context.owner !== null)) {
     const file = tenantFile(data, context.tenant);
     const db = openStore(file, false, busyMs);
     if (db !== null) {
       try {
         if (!other) withRefreshLock(file, () => recheck(db, context.tenant, context.repository, cwd, { managed: managedBy(data, context.repository) }));
-        const named = reach !== void 0 && reach !== "all" ? reach.repository : void 0;
         const items = reach === "all" ? allTenantItems(db, context.tenant, asOf) : tenantItems(db, context.tenant, named ?? context.repository, named === void 0 ? context.owner : ownerOf(named), asOf);
         add(instructions === null ? items : screen(db, items, instructions, false, withheld), textMatches(db, terms));
       } finally {
@@ -4288,7 +4315,7 @@ function visibleItems(data, context, cwd, terms = [], busyMs = WRITE_BUSY_MS, wi
   const person = openStore(personFile(data), false, busyMs);
   if (person !== null) {
     try {
-      const items = personItems(person, reach !== void 0 && reach !== "all" ? reach.repository : void 0, asOf);
+      const items = personItems(person, named, asOf);
       add(instructions === null ? items : screen(person, items, instructions, true, withheld), textMatches(person, terms));
     } finally {
       person.close();
@@ -4437,9 +4464,10 @@ async function search(args, data, config, context, cwd) {
   if (asked !== void 0 && typeof asked !== "string") throw new ToolError("repository is a string, owner/repo or host/group/repo");
   let reach;
   if (asked !== void 0) {
-    const found2 = filterRepository(config, context, asked);
+    const found2 = filterRepository(config, context, asked, currentConfigDir());
     if ("reason" in found2) throw new ToolError(`not searched: ${found2.reason}`);
-    reach = found2;
+    reach = { repository: found2.repository };
+    if (context.tenant === null) context = { ...context, tenant: found2.tenant, reason: "" };
   }
   const asOf = args["as_of"];
   if (asOf !== void 0 && (typeof asOf !== "string" || !ISO_DATE.test(asOf) || Number.isNaN(Date.parse(asOf)))) {
@@ -5211,7 +5239,7 @@ function sameToken(given, token2) {
   return timingSafeEqual(Buffer.from(given), Buffer.from(token2));
 }
 function body(req) {
-  return new Promise((resolve7, reject) => {
+  return new Promise((resolve8, reject) => {
     let size = 0;
     const chunks = [];
     req.on("data", (c) => {
@@ -5224,7 +5252,7 @@ function body(req) {
       try {
         const parsed2 = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (typeof parsed2 !== "object" || parsed2 === null || Array.isArray(parsed2)) throw new Error();
-        resolve7(parsed2);
+        resolve8(parsed2);
       } catch {
         reject(new HttpError(400, "the body is a JSON object"));
       }
@@ -5444,7 +5472,7 @@ function serveUi(data, cwd, port) {
 
 // src/promote/promote.ts
 import { randomBytes as randomBytes6 } from "node:crypto";
-import { closeSync as closeSync3, constants as constants2, fstatSync as fstatSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync7, openSync as openSync3, readFileSync as readFileSync10, realpathSync as realpathSync4 } from "node:fs";
+import { closeSync as closeSync3, constants as constants2, fstatSync as fstatSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync7, openSync as openSync3, readFileSync as readFileSync10, realpathSync as realpathSync5 } from "node:fs";
 import { dirname as dirname9, isAbsolute as isAbsolute6, join as join8, normalize as normalize3, relative as relative4, resolve as resolve4 } from "node:path";
 var DEFAULT_STANDARDS = "docs/review-standards.md";
 var BAR = `tenant = ? AND scope = 'repository' AND scope_key = ? AND status = 'active' AND valid_to IS NULL AND NOT ${READS_EXPIRED}
@@ -5515,11 +5543,11 @@ function writable(top, rel) {
   while (!exists(dir)) dir = dirname9(dir);
   let real;
   try {
-    real = join8(realpathSync4(dir), relative4(dir, target));
+    real = join8(realpathSync5(dir), relative4(dir, target));
   } catch {
     throw new Error(`${clean} resolves outside the repository; nothing was written`);
   }
-  if (!inside3(realpathSync4(top), real)) throw new Error(`${clean} resolves outside the repository; nothing was written`);
+  if (!inside3(realpathSync5(top), real)) throw new Error(`${clean} resolves outside the repository; nothing was written`);
   return real;
 }
 function readPlain(path, name) {
@@ -5707,7 +5735,7 @@ function truncateLog(db) {
 
 // src/handoff.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { realpathSync as realpathSync5 } from "node:fs";
+import { realpathSync as realpathSync6 } from "node:fs";
 import { parseArgs } from "node:util";
 var EMPTY = "No current handoff.";
 var DAY2 = 864e5;
@@ -5728,7 +5756,7 @@ function handoff(args, data, config, cwd) {
   const top = git(cwd, "rev-parse", "--show-toplevel")?.trim();
   const head = git(cwd, "rev-parse", "--verify", "HEAD")?.trim();
   if (!top || !head) throw new Refusal("a handoff requires a committed worktree");
-  const key2 = sha256(realpathSync5(top));
+  const key2 = sha256(realpathSync6(top));
   const repository = context.repository;
   const now = /* @__PURE__ */ new Date();
   const fields = [values.goal, values.done, values.next];
@@ -5858,7 +5886,7 @@ function importLinear(data, tenant, repo, workspace, project, file, confirm) {
 }
 
 // src/import/import.ts
-import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync14, readdirSync as readdirSync2, realpathSync as realpathSync6, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync10, lstatSync as lstatSync3, readFileSync as readFileSync14, readdirSync as readdirSync2, realpathSync as realpathSync7, statSync as statSync4 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { isAbsolute as isAbsolute7, join as join11, sep as sep3 } from "node:path";
 
@@ -6283,8 +6311,8 @@ function readInside2(path, root2) {
   try {
     if (!existsSync10(path)) return { reason: "not there" };
     const link2 = lstatSync3(path).isSymbolicLink();
-    const real = realpathSync6(path);
-    const top = realpathSync6(root2);
+    const real = realpathSync7(path);
+    const top = realpathSync7(root2);
     if (!real.startsWith(top + sep3)) return { reason: link2 ? "a symbolic link outside its folder" : "outside its folder" };
     if (!statSync4(real).isFile()) return { reason: "not a file" };
     return { text: readFileSync14(real, "utf8") };
@@ -7630,7 +7658,7 @@ function parseRewrite(stdout) {
 }
 
 // src/hooks/point-of-action.ts
-import { existsSync as existsSync12, readFileSync as readFileSync16, realpathSync as realpathSync7 } from "node:fs";
+import { existsSync as existsSync12, readFileSync as readFileSync16, realpathSync as realpathSync8 } from "node:fs";
 import { dirname as dirname12, isAbsolute as isAbsolute8, join as join13, relative as relative5, resolve as resolve6, sep as sep4 } from "node:path";
 var INJECTION_BUDGET = 120;
 var COMPACT_CHARS = 1e3;
@@ -7646,8 +7674,8 @@ function locate(abs) {
   while (!existsSync12(dir) && dirname12(dir) !== dir) dir = dirname12(dir);
   const top = git(dir, "rev-parse", "--show-toplevel")?.trim();
   if (top === void 0 || top === "") return null;
-  const root2 = realpathSync7(top);
-  const path = relative5(root2, join13(realpathSync7(dir), relative5(dir, abs)));
+  const root2 = realpathSync8(top);
+  const path = relative5(root2, join13(realpathSync8(dir), relative5(dir, abs)));
   return path.startsWith("..") || isAbsolute8(path) ? null : { root: root2, path: path.split(sep4).join("/") };
 }
 function touched2(input2, cwd) {
@@ -8064,9 +8092,9 @@ async function doctor(data, cwd, configDir, env = process.env) {
     if (tenants.length === 0) {
       const name = TENANT_NAME.test(owner) && owner !== "person" ? owner : "work";
       const patterns = [...c.tenants[name] ?? [], `${group}/*`].join(",");
-      checks.push(fail("tenant", `${context.repository} (remote ${url}) matches no tenant`, `memory init --tenant ${name}=${patterns} --bind ${[.../* @__PURE__ */ new Set([...bound, name])].join(",")} --confirm`));
+      checks.push(fail("tenant", `${context.repository} (${context.declared === void 0 ? `remote ${url}` : `declared for ${context.declared}`}) matches no tenant`, `memory init --tenant ${name}=${patterns} --bind ${[.../* @__PURE__ */ new Set([...bound, name])].join(",")} --confirm`));
     } else if (tenants.length > 1) checks.push(fail("tenant", `${context.repository} matches tenants ${tenants.join(", ")}`, `keep ${context.repository} in one tenant's patterns in ${configPath(data)}`));
-    else checks.push(ok("tenant", `${context.repository} is tenant ${tenants[0]}`));
+    else checks.push(ok("tenant", context.declared === void 0 ? `${context.repository} is tenant ${tenants[0]}` : `${context.declared} is declared as ${context.repository}, tenant ${tenants[0]}`));
     if (tenants.length === 1) {
       const t = tenants[0];
       checks.push(bound.includes(t) ? ok("binding", `${configDir} is bound to ${t}`) : fail("binding", `${configDir} is not bound to ${t}`, `memory init --bind ${[...bound, t].join(",")} --confirm`));
@@ -9172,9 +9200,13 @@ suppressSqliteExperimentalWarning();
 var USAGE = `usage: memory <command>
 
   init [--tenant <name>=<[host/]owner/*|[host/]owner/repo>[,...]]... [--bind <tenant>[,...]] [--automation on|off]
-       [--failing-commands on|off] [--transcripts on|off] [--recall on] [--scf <tenant>=<url|off>]... [--confirm]
+       [--failing-commands on|off] [--transcripts on|off] [--recall on] [--scf <tenant>=<url|off>]...
+       [--declare <path>=<[host/]owner/repo|off>]... [--confirm]
       show the consent plan; with --confirm, save it. A pattern without a host is on github.com; gitlab.com/acme/*
       takes acme's repositories on gitlab.com, nested groups included. --bind binds this Claude Code config.
+      --declare names the repository a checkout with no origin remote yet will become, so its items go to that
+      repository's tenant; once an origin remote names another repository, the checkout has no tenant until you
+      declare again.
       --automation on lets sessions started by automation (headless runs, CI jobs) capture and propose; off is the default.
       --failing-commands on keeps failed Bash commands as scrubbed episodes, 30 days, so the same command passing
       later becomes a repair proposal; off is the default. --transcripts on records each session's transcript path
@@ -9392,7 +9424,7 @@ function setUp(data) {
 function init(args, data) {
   const { values } = parseArgs2({
     args,
-    options: { tenant: { type: "string", multiple: true }, bind: { type: "string" }, automation: { type: "string" }, "failing-commands": { type: "string" }, transcripts: { type: "string" }, recall: { type: "string" }, scf: { type: "string", multiple: true }, confirm: { type: "boolean" } }
+    options: { tenant: { type: "string", multiple: true }, bind: { type: "string" }, automation: { type: "string" }, "failing-commands": { type: "string" }, transcripts: { type: "string" }, recall: { type: "string" }, scf: { type: "string", multiple: true }, declare: { type: "string", multiple: true }, confirm: { type: "boolean" } }
   });
   const network = networkFilesystem(data);
   if (network !== void 0) {
@@ -9426,6 +9458,23 @@ function init(args, data) {
     }
   }
   if (config.scf !== void 0 && Object.keys(config.scf).length === 0) delete config.scf;
+  for (const spec of values.declare ?? []) {
+    const at3 = spec.lastIndexOf("=");
+    const [path, name] = [spec.slice(0, Math.max(0, at3)), spec.slice(at3 + 1)];
+    if (path === "") throw new Refusal("--declare takes <path>=<[host/]owner/repo|off>", 2);
+    const dir = resolve7(path);
+    const top = existsSync15(dir) ? checkoutTop(dir) : null;
+    if (name === "off") delete config.declared?.[top ?? dir];
+    else {
+      if (top === null) throw new Refusal(`--declare: ${path} is not inside a git checkout`, 2);
+      const repository = repositoryKey(name);
+      if (repository === null) throw new Refusal(`--declare: ${name} is not owner/repo or host/group/repo`, 2);
+      const url = git(top, "config", "--get", "remote.origin.url");
+      if (url !== null && parseRemote(url) !== repository) throw new Refusal(`--declare: ${top} already has an origin remote, ${url.trim()}, that names another repository`, 2);
+      config.declared = { ...config.declared, [top]: repository };
+    }
+  }
+  if (config.declared !== void 0 && Object.keys(config.declared).length === 0) delete config.declared;
   if (values.automation !== void 0) {
     if (values.automation !== "on" && values.automation !== "off") throw new Refusal("--automation is on or off", 2);
     if (values.automation === "on") config.automation = true;
@@ -10141,7 +10190,7 @@ function shareCommand(args, data, cwd) {
 }
 var realpathOrSelf = (path) => {
   try {
-    return realpathSync8(path);
+    return realpathSync9(path);
   } catch {
     return path;
   }

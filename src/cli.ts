@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { suppressSqliteExperimentalWarning } from './warnings.ts';
@@ -26,7 +26,7 @@ import {
   subagentAllowed,
   type Config,
 } from './config.ts';
-import { filterRepository, git, repositoryKey, resolveContext, type Context, type Reach } from './context.ts';
+import { checkoutTop, filterRepository, git, parseRemote, repositoryKey, resolveContext, type Context, type Reach } from './context.ts';
 import { Refusal, refusal } from './gate.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { SCOPES, TYPES, closeQuestion, sha256, type Anchor, type Scope } from './items.ts';
@@ -93,9 +93,13 @@ suppressSqliteExperimentalWarning();
 const USAGE = `usage: memory <command>
 
   init [--tenant <name>=<[host/]owner/*|[host/]owner/repo>[,...]]... [--bind <tenant>[,...]] [--automation on|off]
-       [--failing-commands on|off] [--transcripts on|off] [--recall on] [--scf <tenant>=<url|off>]... [--confirm]
+       [--failing-commands on|off] [--transcripts on|off] [--recall on] [--scf <tenant>=<url|off>]...
+       [--declare <path>=<[host/]owner/repo|off>]... [--confirm]
       show the consent plan; with --confirm, save it. A pattern without a host is on github.com; gitlab.com/acme/*
       takes acme's repositories on gitlab.com, nested groups included. --bind binds this Claude Code config.
+      --declare names the repository a checkout with no origin remote yet will become, so its items go to that
+      repository's tenant; once an origin remote names another repository, the checkout has no tenant until you
+      declare again.
       --automation on lets sessions started by automation (headless runs, CI jobs) capture and propose; off is the default.
       --failing-commands on keeps failed Bash commands as scrubbed episodes, 30 days, so the same command passing
       later becomes a repair proposal; off is the default. --transcripts on records each session's transcript path
@@ -316,7 +320,7 @@ function setUp(data: string): Config {
 function init(args: string[], data: string): void {
   const { values } = parseArgs({
     args,
-    options: { tenant: { type: 'string', multiple: true }, bind: { type: 'string' }, automation: { type: 'string' }, 'failing-commands': { type: 'string' }, transcripts: { type: 'string' }, recall: { type: 'string' }, scf: { type: 'string', multiple: true }, confirm: { type: 'boolean' } },
+    options: { tenant: { type: 'string', multiple: true }, bind: { type: 'string' }, automation: { type: 'string' }, 'failing-commands': { type: 'string' }, transcripts: { type: 'string' }, recall: { type: 'string' }, scf: { type: 'string', multiple: true }, declare: { type: 'string', multiple: true }, confirm: { type: 'boolean' } },
   });
   const network = networkFilesystem(data);
   if (network !== undefined) {
@@ -350,6 +354,24 @@ function init(args: string[], data: string): void {
     }
   }
   if (config.scf !== undefined && Object.keys(config.scf).length === 0) delete config.scf;
+  for (const spec of values.declare ?? []) {
+    const at = spec.lastIndexOf('=');
+    const [path, name] = [spec.slice(0, Math.max(0, at)), spec.slice(at + 1)];
+    if (path === '') throw new Refusal('--declare takes <path>=<[host/]owner/repo|off>', 2);
+    const dir = resolve(path);
+    const top = existsSync(dir) ? checkoutTop(dir) : null;
+    // A checkout since deleted can still be undeclared by the path it was declared under.
+    if (name === 'off') delete config.declared?.[top ?? dir];
+    else {
+      if (top === null) throw new Refusal(`--declare: ${path} is not inside a git checkout`, 2);
+      const repository = repositoryKey(name);
+      if (repository === null) throw new Refusal(`--declare: ${name} is not owner/repo or host/group/repo`, 2);
+      const url = git(top, 'config', '--get', 'remote.origin.url');
+      if (url !== null && parseRemote(url) !== repository) throw new Refusal(`--declare: ${top} already has an origin remote, ${url.trim()}, that names another repository`, 2);
+      config.declared = { ...config.declared, [top]: repository };
+    }
+  }
+  if (config.declared !== undefined && Object.keys(config.declared).length === 0) delete config.declared;
   if (values.automation !== undefined) {
     if (values.automation !== 'on' && values.automation !== 'off') throw new Refusal('--automation is on or off', 2);
     if (values.automation === 'on') config.automation = true;

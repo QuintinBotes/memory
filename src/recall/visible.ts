@@ -37,15 +37,16 @@ export function visibleItems(data: string, context: Context, cwd: string, terms:
   const other = reach !== undefined && reach !== 'all' && reach.repository !== context.repository;
   const instructions = withheld === null || other ? null : loadInstructions(cwd, currentConfigDir(), loadConfig(data)?.instructionFiles);
   const add = (items: Visible[], matches: Map<string, number>): void => void out.push(...withTextRatio(items, matches));
-  if (context.tenant !== null && context.repository !== null && context.owner !== null) {
+  const named = reach !== undefined && reach !== 'all' ? reach.repository : undefined;
+  // A tenant with no repository here is one memory_search reached by naming a repository of it (#191).
+  if (context.tenant !== null && (named !== undefined || (context.repository !== null && context.owner !== null))) {
     const file = tenantFile(data, context.tenant);
     const db = openStore(file, false, busyMs);
     if (db !== null) {
       try {
         // A refresh already running elsewhere does the work; this hook goes on without waiting for it.
-        if (!other) withRefreshLock(file, () => recheck(db, context.tenant!, context.repository!, cwd, { managed: managedBy(data, context.repository) }));
-        const named = reach !== undefined && reach !== 'all' ? reach.repository : undefined;
-        const items = reach === 'all' ? allTenantItems(db, context.tenant, asOf) : tenantItems(db, context.tenant, named ?? context.repository, named === undefined ? context.owner : ownerOf(named), asOf);
+        if (!other) withRefreshLock(file, () => recheck(db, context.tenant!, context.repository!, cwd, { managed: managedBy(data, context.repository!) }));
+        const items = reach === 'all' ? allTenantItems(db, context.tenant, asOf) : tenantItems(db, context.tenant, named ?? context.repository!, named === undefined ? context.owner! : ownerOf(named), asOf);
         add(instructions === null ? items : screen(db, items, instructions, false, withheld!), textMatches(db, terms));
       } finally {
         db.close();
@@ -55,7 +56,7 @@ export function visibleItems(data: string, context: Context, cwd: string, terms:
   const person = openStore(personFile(data), false, busyMs);
   if (person !== null) {
     try {
-      const items = personItems(person, reach !== undefined && reach !== 'all' ? reach.repository : undefined, asOf);
+      const items = personItems(person, named, asOf);
       add(instructions === null ? items : screen(person, items, instructions, true, withheld!), textMatches(person, terms));
     } finally {
       person.close();

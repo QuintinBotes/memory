@@ -184,9 +184,11 @@ async function search(args: Args, data: string, config: Config, context: Context
   if (asked !== undefined && typeof asked !== 'string') throw new ToolError('repository is a string, owner/repo or host/group/repo');
   let reach: { repository: string } | undefined;
   if (asked !== undefined) {
-    const found = filterRepository(config, context, asked);
+    const found = filterRepository(config, context, asked, currentConfigDir());
     if ('reason' in found) throw new ToolError(`not searched: ${found.reason}`);
-    reach = found;
+    reach = { repository: found.repository };
+    // No tenant here (#191): the named repository's tenant, which this config is bound to, is read for it alone.
+    if (context.tenant === null) context = { ...context, tenant: found.tenant, reason: '' };
   }
   const asOf = args['as_of'];
   if (asOf !== undefined && (typeof asOf !== 'string' || !ISO_DATE.test(asOf) || Number.isNaN(Date.parse(asOf)))) {
