@@ -30,7 +30,8 @@ through which agents search, read, propose and give feedback. The plan is tracke
   `git.example.com/platform/*`, names that host, nested groups included. A
   repository that matches no tenant, or whose host no pattern names, gets your
   person-scope items only, and nothing is captured from it. Each Claude Code
-  config is bound to the tenants it may open.
+  config is bound to the tenants it may open. A checkout with no remote yet
+  can be declared as the repository it will become (`memory init --declare`).
 - **Advisory only.** Items are shown as cited facts inside a fence their text
   cannot close. Memory never blocks a tool call, grants a permission or skips
   a check.
@@ -100,6 +101,23 @@ what is stored, where, and for how long. The second saves it. Changing tenants, 
 later makes memory inert until you confirm the new plan. A release that adds
 a kind of data keeps it off until you run `memory init` again, which lists
 what is new, and confirm; what you agreed to before keeps working.
+
+A project that starts locally, with no origin remote yet, has no tenant. To
+keep its repository items from the start, declare the repository it will
+become; the declaration is part of the plan and needs `--confirm` like any
+other change:
+
+```bash
+memory init --declare ~/src/ledger=acme/ledger --confirm   # or host/group/repo off github.com; =off removes it
+```
+
+The checkout (its top, whatever path inside it you name) then resolves to
+`acme/ledger` and that repository's tenant, exactly as a remote would: the
+tenant patterns and this config's binding still decide. Once an origin
+remote exists and names the same repository, nothing changes. If it names
+another, the checkout has no tenant until you declare again (`memory doctor`
+names the command); nothing is moved between stores. `memory init` refuses to
+declare a checkout whose remote already names another repository.
 
 `memory init` refuses a data directory on a network file system (NFS, SMB, AFP
 and similar), because SQLite's locking is not reliable there; point
@@ -184,7 +202,8 @@ It prints one line per check, each `ok`, `off` (by your choice) or `fail` with
 the command that fixes it: the Node version, the data directory and its file
 system, the installed plugin version against the marketplace's checkout, the
 consent plan and each category not yet agreed, the repository's remote and
-the tenant it resolves to, whether this Claude Code config is bound to it, an
+the tenant it resolves to (or the repository declared for a checkout with no
+remote), whether this Claude Code config is bound to it, an
 automation session, the hooks the plugin registers, whether the MCP server
 answers, capture (enabled, a key or `claude` on PATH, and the last run from
 `logs/capture.jsonl`), recall (on, or off after two reverts),
@@ -461,6 +480,9 @@ Only a repository of the tenant bound to the current checkout can be named:
 `matchingTenants` must return exactly that tenant. A repository of another
 tenant, one that matches no tenant, or a checkout with no tenant is refused
 before any store is opened, and `--all-repos` never opens another tenant's file.
+One exception, for `memory_search` only (#191): from a checkout with no tenant,
+a `repository` that matches exactly one tenant this Claude Code config is bound
+to is read from that tenant's file; any other is refused, with the reason.
 In recall, a person or global item learned in the current repository gains
 0.5 (`this repository` in `why`); unknown origins gain nothing.
 

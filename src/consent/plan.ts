@@ -58,6 +58,8 @@ export interface ConsentPlan {
   automationSessions: boolean;
   /** Where each tenant's proposals go when the owner runs memory export --to scf; empty when none does. */
   scfDestinations: Record<string, string>;
+  /** Checkouts with no origin remote yet, each with the repository it will become: its items go to that repository's tenant (#191). */
+  declared: Record<string, string>;
   storageLocation: string;
   retention: string[];
   /** Each path by which agent sessions read memory, on or off, and the switch that changes it (#201). */
@@ -81,6 +83,7 @@ export function buildConsentPlan(config: Config, storageLocation: string): Conse
     optIns: { ...config.optIns },
     automationSessions: config.automation === true,
     scfDestinations: Object.fromEntries(Object.entries(config.scf ?? {}).map(([tenant, { url }]) => [tenant, url])),
+    declared: { ...config.declared },
     storageLocation,
     recall: [
       `Session start and after a compaction: ${config.recallOff === undefined ? 'on' : 'off after two reverts (memory init --recall on)'}, within sessionBudget tokens`,

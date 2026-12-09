@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { inside } from './import/silos.ts';
+import { repositoryKey } from './context.ts';
 
 /**
  * Memory's one configuration file, machine-wide, in the data directory.
@@ -58,6 +59,8 @@ export interface Config {
    * The pass is off unless this is set; `url` says where the model runs either way.
    */
   transcriptModel?: { url?: string; model?: string; command?: string[] };
+  /** The repository each checkout with no origin remote yet will become (#191), by the realpath of its top. Part of the consent plan. */
+  declared?: Record<string, string>;
   /** Set by memory itself when two memory-linked reverts came within seven days (#18); every recall stays off until the owner runs `memory init --recall on`. */
   recallOff?: { reason: string; at: string };
 }
@@ -268,6 +271,13 @@ export function loadConfig(data: string): Config | null {
       throw new ConfigError('transcriptModel must be {"url"?: an http(s) address without credentials, "model"?: a name, "command"?: [absolute program path, arguments...]}');
     }
   }
+  const declared = c.declared;
+  if (
+    declared !== undefined &&
+    !(typeof declared === 'object' && declared !== null && !Array.isArray(declared) && Object.entries(declared).every(([path, repo]) => isAbsolute(path) && typeof repo === 'string' && repositoryKey(repo) === repo))
+  ) {
+    throw new ConfigError('declared must map a checkout\'s absolute path to the owner/repo or host/group/repo it will become');
+  }
   const off = c.recallOff;
   if (off !== undefined && !(typeof off === 'object' && off !== null && typeof off.reason === 'string' && typeof off.at === 'string')) {
     throw new ConfigError('recallOff must be { reason: text, at: a time }');
@@ -290,6 +300,7 @@ export function loadConfig(data: string): Config | null {
     ...(impact !== undefined ? { impactProvider: impact } : {}),
     ...(scf !== undefined ? { scf } : {}),
     ...(tm !== undefined ? { transcriptModel: tm } : {}),
+    ...(declared !== undefined ? { declared } : {}),
     ...(off !== undefined ? { recallOff: off } : {}),
   };
 }
@@ -302,7 +313,7 @@ export function saveConfig(data: string, config: Config): void {
   renameSync(tmp, path);
 }
 
-/** Order-free: the same tenants, bindings and opt-ins hash the same however they were written. */
+/** Order-free: the same tenants, bindings, opt-ins and declarations hash the same however they were written. */
 export function planHash(config: Config): string {
   const sorted = (m: Record<string, string[]>) =>
     Object.keys(m)
@@ -316,6 +327,8 @@ export function planHash(config: Config): string {
     ...(config.automation === true ? { automation: true } : {}),
     // Likewise: a destination for a tenant's items needs the owner's yes.
     ...(config.scf !== undefined && Object.keys(config.scf).length > 0 ? { scf: sorted(Object.fromEntries(Object.entries(config.scf).map(([k, v]) => [k, [v.url]]))) } : {}),
+    // And a declaration, which decides the tenant a checkout's items go to.
+    ...(config.declared !== undefined && Object.keys(config.declared).length > 0 ? { declared: sorted(Object.fromEntries(Object.entries(config.declared).map(([k, v]) => [k, [v]]))) } : {}),
   });
   return createHash('sha256').update(canonical).digest('hex');
 }

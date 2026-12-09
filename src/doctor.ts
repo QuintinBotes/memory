@@ -214,9 +214,9 @@ export async function doctor(data: string, cwd: string, configDir: string, env: 
       // init refuses "person" and a name over 40 characters; an existing tenant of that name keeps its patterns.
       const name = TENANT_NAME.test(owner) && owner !== 'person' ? owner : 'work';
       const patterns = [...(c.tenants[name] ?? []), `${group}/*`].join(',');
-      checks.push(fail('tenant', `${context.repository} (remote ${url}) matches no tenant`, `memory init --tenant ${name}=${patterns} --bind ${[...new Set([...bound, name])].join(',')} --confirm`));
+      checks.push(fail('tenant', `${context.repository} (${context.declared === undefined ? `remote ${url}` : `declared for ${context.declared}`}) matches no tenant`, `memory init --tenant ${name}=${patterns} --bind ${[...new Set([...bound, name])].join(',')} --confirm`));
     } else if (tenants.length > 1) checks.push(fail('tenant', `${context.repository} matches tenants ${tenants.join(', ')}`, `keep ${context.repository} in one tenant's patterns in ${configPath(data)}`));
-    else checks.push(ok('tenant', `${context.repository} is tenant ${tenants[0]}`));
+    else checks.push(ok('tenant', context.declared === undefined ? `${context.repository} is tenant ${tenants[0]}` : `${context.declared} is declared as ${context.repository}, tenant ${tenants[0]}`));
     if (tenants.length === 1) {
       const t = tenants[0]!;
       checks.push(bound.includes(t) ? ok('binding', `${configDir} is bound to ${t}`) : fail('binding', `${configDir} is not bound to ${t}`, `memory init --bind ${[...bound, t].join(',')} --confirm`));

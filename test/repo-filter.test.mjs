@@ -202,7 +202,7 @@ test('export --repo and --all-repos limit what is written, and the default is un
 
 // --- agents
 
-const search = (s, cwd, args) => tools(cwd, s.data, s.configA, [['memory_search', { query: 'ledger entries pages render zephyr habit health endpoint', ...args }]])[0];
+const search = (s, cwd, args, config = s.configA) => tools(cwd, s.data, config, [['memory_search', { query: 'ledger entries pages render zephyr habit health endpoint', ...args }]])[0];
 
 test('memory_search without repository is unchanged, and with repository searches that repository', () => {
   const s = seeded();
@@ -285,17 +285,49 @@ test('with no tenant here, --repo is refused even for a repository the config is
   assert.equal(run(['export', '--markdown', out, '--repo', 'acme/api'], { cwd: s.loose, data: s.data, config: s.configA }).status, 1);
 });
 
-test('memory_search refuses another tenant, no tenant match and no tenant here, and reads nothing of them', () => {
+test('memory_search refuses another tenant, no tenant match and, with no tenant here, an unbound tenant, and reads nothing of them', () => {
   const s = seeded();
   poisonBeta(s);
-  for (const [cwd, repository] of [[s.acmeApi, 'beta/web'], [s.acmeApi, 'loose/tool'], [s.loose, 'acme/api'], [s.noRemote, 'acme/web']]) {
-    const r = search(s, cwd, { repository });
+  for (const [cwd, repository, config] of [[s.acmeApi, 'beta/web'], [s.acmeApi, 'loose/tool'], [s.loose, 'loose/tool'], [s.noRemote, 'nobody/nothing'], [s.noRemote, 'acme/web', s.configB]]) {
+    const r = search(s, cwd, { repository }, config);
     assert.equal(r.isError, true, `${repository}: ${r.text}`);
     assert.match(r.text, WALL);
     assert.ok(hasNone(r.text, 'Beta deploys', 'tenant beta', 'database'), r.text);
   }
   const malformed = search(s, s.acmeApi, { repository: 'not-a-repo' });
   assert.equal(malformed.isError, true);
+});
+
+test('SC3 of #191: with no tenant here, memory_search reads a repository of exactly one tenant this config is bound to', () => {
+  const s = seeded();
+  for (const cwd of [s.noRemote, s.loose]) {
+    const r = search(s, cwd, { repository: 'acme/web', paths: ['src/ledger.ts'] });
+    assert.equal(r.isError, false, r.text);
+    assert.ok(has(r.text, WEB, ORG, P_WEB), r.text);
+    assert.ok(hasNone(r.text, API, P_API, BETA, 'Only the person file was searched'), r.text);
+    assert.match(r.text, /Paths are not matched against anchors: acme\/web is not this checkout/);
+  }
+});
+
+test('SC3 of #191: with no tenant here, a tenant this config is not bound to is refused without opening its file', () => {
+  const s = seeded();
+  // Config B is bound to beta only: acme's file becomes unreadable, so a search that opened it would fail on it.
+  writeFileSync(join(s.data, 'tenants', 'acme.sqlite'), 'this is not a database, and opening it is an error');
+  for (const repository of ['acme/api', 'acme/web']) {
+    const r = search(s, s.noRemote, { repository }, s.configB);
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, /no tenant is bound here, and acme\/\w+ is not a repository of exactly one tenant this Claude Code config is bound to/);
+    assert.ok(hasNone(r.text, 'tenant acme', 'database', API, WEB), r.text);
+  }
+});
+
+test('SC3 of #191: with no tenant here, a repository two tenants match is refused, naming neither', () => {
+  const s = seeded();
+  ok(run(['init', '--tenant', 'acme2=acme/web', '--bind', 'acme,beta,acme2', '--confirm'], { cwd: s.base, data: s.data, config: s.configA }));
+  const two = search(s, s.noRemote, { repository: 'acme/web' });
+  assert.equal(two.isError, true, two.text);
+  assert.match(two.text, /no tenant is bound here/);
+  assert.doesNotMatch(two.text, /acme2/);
 });
 
 test('--all-repos never opens another tenant\'s file', () => {

@@ -11,7 +11,7 @@ import { personFile, tenantFile } from '../store/paths.ts';
 
 /** Each store this process may read, as visibleItems opens them: the bound tenant's, then the person file. */
 function storeFiles(data: string, context: Context): string[] {
-  const tenant = context.tenant !== null && context.repository !== null && context.owner !== null ? [tenantFile(data, context.tenant)] : [];
+  const tenant = context.tenant !== null ? [tenantFile(data, context.tenant)] : [];
   return [...tenant, personFile(data)];
 }
 
