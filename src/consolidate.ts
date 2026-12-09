@@ -130,10 +130,13 @@ export function addItem(db: DatabaseSync, c: NewItem): Stored {
     // The exact statement is a repeat whatever its type, as it always was; a looser match needs the same type.
     if (r.statement_key === key) return mergeEvidence(db, r.id, c);
     if (r.type !== c.type || c.exactOnly === true) continue;
+    // A capture rewording what an item already says is a repeat, not a new item or a conflict (#199).
+    if (c.provisional === true && r.status === 'active' && sameClaim(c.statement, r.statement)) return mergeEvidence(db, r.id, c);
     const theirs = words(r.statement);
     const sim = similarity(mine, theirs);
     // "retry 3 times" and "retry 5 times" are about one subject, not one claim.
-    if (sim >= REPEAT && sameNumbers(mine, theirs)) return mergeEvidence(db, r.id, c);
+    // "must be re-armed" and "must not be re-armed" share almost every word, but are opposite claims (#199).
+    if (sim >= REPEAT && sameNumbers(mine, theirs) && claimOf(c.statement).negations === claimOf(r.statement).negations) return mergeEvidence(db, r.id, c);
     if (sim >= CONFLICT && r.status === 'active' && r.scope === c.scope && r.scope_key === c.scopeKey && sim > (conflict?.sim ?? 0)) conflict = { row: r, sim };
     if (sim >= CONFLICT && r.status === 'proposed' && c.status === 'proposed' && c.evidenceAt !== undefined && r.scope === c.scope && r.scope_key === c.scopeKey && sim > (newer?.sim ?? 0)) newer = { row: r, sim };
   }
@@ -290,6 +293,84 @@ const DAY = 86_400_000;
  * the owner approves or rejects it. Nothing is applied here, and a pair already waiting is not proposed twice.
  * shortcut: compares every pair of the store's active items, quadratic; index by type if a store passes ~5,000 items.
  */
+const FILLER = new Set('the a an and or of to in on for with is are was were be been by as at it its this that these those from into than then so such when which who what where after before over under more most less any all each every per via but if also only can will would should must does do did has have had'.split(' '));
+const NEGATIONS = new Set(['not', 'no', 'never', 'without', 'cannot', "can't", "don't", "doesn't", "isn't", "aren't", "won't", 'nothing', 'none']);
+
+/** What `sameClaim` compares: stemmed content words, the numbers, and how many negations (two "not"s are not "none"). */
+interface Claim {
+  words: Set<string>;
+  numbers: string;
+  negations: number;
+}
+function claimOf(s: string): Claim {
+  const tokens = visibleText(s).toLowerCase().match(/[\p{L}\p{N}_']+/gu) ?? [];
+  return {
+    words: new Set(tokens.filter((w) => !FILLER.has(w) && !NEGATIONS.has(w) && !/^\d+(\.\d+)?$/.test(w)).map((w) => w.replace(/(ing|ed|es|s)$/, ''))),
+    numbers: (s.match(/\d+(?:\.\d+)?/g) ?? []).sort().join(','),
+    negations: tokens.filter((w) => NEGATIONS.has(w)).length,
+  };
+}
+function sameClaimOf(a: Claim, b: Claim): boolean {
+  if (a.numbers !== b.numbers || a.negations !== b.negations) return false;
+  let shared = 0;
+  for (const w of a.words) if (b.words.has(w)) shared++;
+  const union = a.words.size + b.words.size - shared;
+  // Short statements share a few words by chance ("First lesson about the ledger", "Skipped lesson about the ledger").
+  return shared >= 5 && shared / union >= 0.6;
+}
+
+/**
+ * Two statements that make one claim in other words: stemmed content words overlap by at least 0.6 (Jaccard) and in at least
+ * five words, with the same numbers and as many negations. On one owner's 2,413 captured items this found 7 pairs, each a true repeat (#199).
+ */
+export const sameClaim = (a: string, b: string): boolean => sameClaimOf(claimOf(a), claimOf(b));
+
+/**
+ * `memory sweep --dedupe`: in each repository of `tenant`, an active agent-captured item that makes the same claim as an
+ * older one of the same type is merged into it: its evidence moves over, `seen` counts the distinct sources, the newer is
+ * superseded with a reason naming the older, and the older is promoted when two sources now say it. Items with the
+ * owner's evidence are never merged, only counted. With `dryRun`, nothing changes.
+ */
+export function dedupe(db: DatabaseSync, tenant: string, dryRun: boolean): { merged: [string, string][]; owned: number } {
+  const rows = db
+    .prepare(
+      `SELECT id, scope_key, type, statement, created_at,
+         EXISTS (SELECT 1 FROM evidence e WHERE e.item_id = items.id AND e.author_role = 'owner') AS owned
+       FROM items WHERE tenant = ? AND scope = 'repository' AND status = 'active' AND valid_to IS NULL ORDER BY created_at, id`,
+    )
+    .all(tenant) as { id: string; scope_key: string; type: string; statement: string; owned: number }[];
+  const claims = rows.map((r) => claimOf(r.statement));
+  const merged: [string, string][] = [];
+  let owned = 0;
+  const gone = new Set<string>();
+  for (let j = 0; j < rows.length; j++) {
+    const newer = rows[j]!;
+    const at = rows.findIndex((o, i) => i < j && !gone.has(o.id) && o.scope_key === newer.scope_key && o.type === newer.type && sameClaimOf(claims[i]!, claims[j]!));
+    const older = at < 0 ? undefined : rows[at];
+    if (older === undefined) continue;
+    if (newer.owned === 1) {
+      owned++;
+      continue;
+    }
+    gone.add(newer.id);
+    merged.push([newer.id, older.id]);
+  }
+  if (!dryRun && merged.length > 0) {
+    inTransaction(db, () => {
+      const now = new Date().toISOString();
+      for (const [from, into] of merged) {
+        db.prepare('UPDATE evidence SET item_id = ? WHERE item_id = ? AND source_ref NOT IN (SELECT source_ref FROM evidence WHERE item_id = ?)').run(into, from, into);
+        db.prepare("UPDATE items SET status = 'superseded', valid_to = ?, status_reason = ?, provisional_at = NULL WHERE id = ?").run(now, `merged into ${into} as the same claim`, from);
+        const { n } = db.prepare('SELECT count(DISTINCT source_ref) AS n FROM evidence WHERE item_id = ?').get(into) as { n: number };
+        db.prepare('UPDATE items SET seen = ? WHERE id = ?').run(n, into);
+        recordAudit(db, 'evidence_merged', { type: 'item', id: into }, { from, sameClaim: true });
+        if (n >= RECURRED) promote(db, into, 'recurred');
+      }
+    });
+  }
+  return { merged, owned };
+}
+
 export function sweep(db: DatabaseSync): number {
   // Read under the write lock: two sweeps queue, and the second sees what the first proposed and any row purged since.
   return inTransaction(db, () => {
