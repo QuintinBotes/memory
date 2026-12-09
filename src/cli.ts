@@ -1897,7 +1897,8 @@ async function main(argv: string[]): Promise<void> {
       console.log(USAGE);
       return;
     default:
-      throw new Refusal(`unknown command ${command}\n\n${USAGE}`, 2);
+      // #192: an older install meets commands the docs describe, so say which version this is and where newer ones are listed.
+      throw new Refusal(`unknown command ${command}\nThis is memory ${pluginVersion()}; a newer version may have it: https://github.com/QuintinBotes/memory/blob/main/CHANGELOG.md\n\n${USAGE}`, 2);
   }
 }
 

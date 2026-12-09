@@ -1,0 +1,32 @@
+name: Release tag
+
+# A merged release PR (version bumped in the three manifests, a dated
+# CHANGELOG section) gets its tag and GitHub release here. Any other push to
+# main finds the tag already there and does nothing.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: tag and release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Full history to find the commit that set the version. Credentials
+      # persist on purpose: the script pushes the tag with them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Tag and release the version in the manifests
+        run: node scripts/release-tag.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
