@@ -26,7 +26,7 @@ export const isGitRevert = (command: string): boolean => /^\s*(?:[A-Za-z_]\w*=\S
  * The write lock is taken only when there is something to record.
  */
 export function scanReverts(db: DatabaseSync, cwd: string): RevertScan {
-  const git = (...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 , windowsHide: true });
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, windowsHide: true });
   let log: string;
   let me: string;
   try {

@@ -6392,7 +6392,9 @@ function namedRepositories(config, text5) {
   return named;
 }
 function checkoutOf(project, root2 = sep3) {
-  const parts2 = project.split("-").slice(1);
+  const drive = /^([A-Za-z])--(.+)$/.exec(project);
+  const parts2 = drive === null ? project.split("-").slice(1) : drive[2].split("-");
+  if (drive !== null && root2 === sep3) root2 = `${drive[1]}:\\`;
   const walk = (dir, rest) => {
     if (rest.length === 0) return existsSync10(join11(dir, ".git")) ? dir : null;
     for (let n = 1; n <= Math.min(rest.length, 8); n++) {
