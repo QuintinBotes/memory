@@ -4,13 +4,13 @@ import { delimiter, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { automationReason } from './automation.ts';
-import { ConfigError, TENANT_NAME, captureSettings, consented, configPath, emptyConfig, loadConfig, type Config } from './config.ts';
+import { ConfigError, TENANT_NAME, captureSettings, consented, configPath, emptyConfig, loadConfig, neverSubagent, type Config } from './config.ts';
 import { PLAN_VERSION, uncovered } from './consent/plan.ts';
 import { git, matchingTenants, ownerOf, resolveContext } from './context.ts';
 import { PERSON_SCOPE, TENANT_SCOPE } from './items.ts';
 import { READS_EXPIRED } from './recall/rank.ts';
 import { networkFilesystem } from './store/filesystem.ts';
-import { personFile, tenantFile } from './store/paths.ts';
+import { injectionLog, personFile, tenantFile } from './store/paths.ts';
 import { pluginVersion } from './version.ts';
 
 /** One line of `memory doctor`: `off` is a choice the owner made, `fail` something to fix, with the command that fixes it. */
@@ -231,8 +231,7 @@ export async function doctor(data: string, cwd: string, configDir: string, env: 
   checks.push(c.recallOff !== undefined ? fail('recall', `off since ${c.recallOff.at}: ${c.recallOff.reason}`, 'memory init --recall on --confirm') : ok('recall', 'on'));
   checks.push(c.pointOfAction === true ? ok('pointOfAction', 'on') : off('pointOfAction', 'off; items anchored to code appear only at session start', `set "pointOfAction": true in ${configPath(data)}`));
   checks.push(c.promptRecall === true ? ok('promptRecall', 'on') : off('promptRecall', "off; items that match the owner's prompt are not shown at the prompt", `set "promptRecall": true in ${configPath(data)}`));
-  // Which subagents get the slice is otherwise invisible (#201).
-  checks.push(ok('subagents', `the slice reaches ${['general-purpose', ...(c.subagentTypes ?? [])].join(', ')}; any other agent type gets none until named in "subagentTypes" in ${configPath(data)}`));
+  checks.push(subagentsCheck(c, data));
   checks.push(...(await embedderChecks(c, env)));
   checks.push(anchorsCheck(c));
 
@@ -245,4 +244,26 @@ export async function doctor(data: string, cwd: string, configDir: string, env: 
 export function renderChecks(checks: Check[], json: boolean): string {
   if (json) return checks.map((k) => `${JSON.stringify({ id: k.id, status: k.status, detail: k.detail, fix: k.fix })}\n`).join('');
   return checks.map((k) => `${k.status.padEnd(4)}  ${k.id.padEnd(13)} ${k.detail}\n${k.fix === null ? '' : `${' '.repeat(20)}fix: ${k.fix}\n`}`).join('');
+}
+
+/** Which subagents get the slice, and the types that started in the last 7 days without it, from the injection log (#201). */
+function subagentsCheck(c: Config, data: string): Check {
+  const reach = `the slice reaches ${['general-purpose', ...(c.subagentTypes ?? [])].join(', ')}`;
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const seen = new Set<string>();
+  // shortcut: reads the whole log; fine at thousands of lines, tail it if logs grow to many MB.
+  const lines = existsSync(injectionLog(data)) ? readFileSync(injectionLog(data), 'utf8').split('\n') : [];
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l) as { event?: unknown; agentType?: unknown; at?: unknown };
+      if (e.event === 'not-allowed' && typeof e.agentType === 'string' && typeof e.at === 'string' && e.at >= since) seen.add(e.agentType);
+    } catch {
+      // A torn or empty line says nothing.
+    }
+  }
+  const never = [...seen].filter(neverSubagent).sort();
+  const addable = [...seen].filter((t) => !neverSubagent(t)).sort();
+  const nevers = never.length === 0 ? '' : `; ${never.join(', ')} can never get it`;
+  if (addable.length > 0) return off('subagents', `${reach}; in the last 7 days ${addable.join(', ')} started without it${nevers}`, `add ${addable.map((t) => JSON.stringify(t)).join(', ')} to "subagentTypes" in ${configPath(data)}`);
+  return ok('subagents', `${reach}${nevers}; any other agent type gets none until named in "subagentTypes" in ${configPath(data)}`);
 }

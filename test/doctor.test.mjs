@@ -181,3 +181,25 @@ test('#201 doctor shows whether prompt recall is on and which subagent types get
   assert.match(line(r.stdout, 'promptRecall'), /^ok\s+promptRecall\s+on/);
   assert.match(line(r.stdout, 'subagents'), /general-purpose, stack:scout;/);
 });
+
+test('#201 doctor names the subagent types that started without the slice in the last 7 days, once the plan covers it', () => {
+  const s = setup();
+  const start = (type) => run(['subagent-start'], { cwd: s.acmeApi, data: s.data, config: s.configA, input: JSON.stringify({ session_id: 's1', agent_id: 'a1', agent_type: type, cwd: s.acmeApi }) });
+  for (const t of ['stack:scout', 'Explore', 'general-purpose']) assert.equal(start(t).status, 0);
+  const log = join(s.data, 'logs', 'injections.jsonl');
+  const lines = readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.event === 'not-allowed');
+  assert.deepEqual(lines.map((e) => e.agentType).sort(), ['Explore', 'stack:scout']);
+  for (const e of lines) assert.deepEqual(Object.keys(e).sort(), ['agentType', 'at', 'event', 'session', 'via']);
+  const r = doctor(s, s.acmeApi);
+  assert.match(line(r.stdout, 'subagents'), /^off\s+subagents\s+the slice reaches general-purpose; in the last 7 days stack:scout started without it; Explore can never get it/);
+  assert.match(fixOf(r.stdout, 'subagents'), /add "stack:scout" to "subagentTypes"/);
+});
+
+test('#201 the plan memory init prints lists each recall path, on or off, and its switch', () => {
+  const s = setup();
+  const r = run(['init', '--bind', 'acme'], { cwd: s.acmeApi, data: s.data, config: s.configA });
+  const plan = JSON.parse(r.stdout);
+  assert.ok(Array.isArray(plan.recall) && plan.recall.length >= 5, r.stdout);
+  assert.ok(plan.recall.some((l) => /^The owner's prompt: off \(promptRecall/.test(l)));
+  assert.ok(plan.recall.some((l) => /^Reading or editing anchored code: off \(pointOfAction/.test(l)));
+});

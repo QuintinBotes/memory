@@ -32,6 +32,7 @@ export const DATA_CATEGORIES = [
   { id: 'linear', since: 17, text: 'An explicit local Linear export maps one workspace and project to the bound repository. Selected statements, author IDs, source URLs and revisions are kept as proposals. Deletion records withdraw their evidence.' },
   { id: 'localCapture', since: 17, text: 'When automatic capture explicitly selects Ollama, the redacted transcript is sent only to the configured local model on loopback. It never falls back to a hosted model.' },
   { id: 'handoff', since: 17, text: 'A handoff you explicitly save stores the goal, completed check, next step, HEAD, time and a hash of the worktree path in the bound tenant. It expires after 48 hours and can be read and cleared from that worktree.' },
+  { id: 'subagentTypes', since: 19, text: 'The type of each subagent that started without the memory slice (for example a plugin\'s reviewer), with the session id and the time, in logs/injections.jsonl, so memory doctor can name the types to add to subagentTypes; never anything the subagent read or wrote. memory purge --older-than removes the lines older than its cut-off, and --all the file' },
   { id: 'links', since: 18, text: 'The owner can record a dependency between two approved repository items. Links are stored with both endpoints in the tenant and are read on request. Purging either endpoint deletes the link.' },
 ] as const;
 export const PLAN_VERSION = Math.max(...DATA_CATEGORIES.map((c) => c.since));
@@ -59,6 +60,8 @@ export interface ConsentPlan {
   scfDestinations: Record<string, string>;
   storageLocation: string;
   retention: string[];
+  /** Each path by which agent sessions read memory, on or off, and the switch that changes it (#201). */
+  recall: string[];
 }
 
 /**
@@ -79,6 +82,14 @@ export function buildConsentPlan(config: Config, storageLocation: string): Conse
     automationSessions: config.automation === true,
     scfDestinations: Object.fromEntries(Object.entries(config.scf ?? {}).map(([tenant, { url }]) => [tenant, url])),
     storageLocation,
+    recall: [
+      `Session start and after a compaction: ${config.recallOff === undefined ? 'on' : 'off after two reverts (memory init --recall on)'}, within sessionBudget tokens`,
+      `Subagents: ${['general-purpose', ...(config.subagentTypes ?? [])].join(', ')} (others by subagentTypes in config.json; never Explore, Plan or Review Voice's agents)`,
+      `Reading or editing anchored code: ${config.pointOfAction === true ? 'on' : 'off'} (pointOfAction in config.json)`,
+      `The owner's prompt: ${config.promptRecall === true ? 'on' : 'off'} (promptRecall in config.json)`,
+      'A failing command: on (repair recipes and failure patterns)',
+      'The memory_search, memory_get and memory_related tools: on',
+    ],
     retention: [
       'Statements matching a known credential pattern, or carrying an email address, a handle or a webhook URL, are refused and never stored',
       'Person and global statements are refused unless they name no code, path, tenant or repository',
