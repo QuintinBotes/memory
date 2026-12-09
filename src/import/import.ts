@@ -94,8 +94,11 @@ function namedRepositories(config: Config, text: string): Map<string, string> {
  * as '-', so the name is read back against the filesystem: each directory is the first run of parts, joined by '-' or '.',
  * that exists. A part left empty by '--' starts a dot name (`.claude`).
  */
-export function checkoutOf(project: string, root = sep): string | null {
-  const parts = project.split('-').slice(1);
+export function checkoutOf(project: string, root: string = sep): string | null {
+  // On Windows `C:\` is written `C--`: the drive is the root, and the rest reads as a POSIX name does.
+  const drive = /^([A-Za-z])--(.+)$/.exec(project);
+  const parts = drive === null ? project.split('-').slice(1) : drive[2]!.split('-');
+  if (drive !== null && root === sep) root = `${drive[1]}:\\`;
   const walk = (dir: string, rest: string[]): string | null => {
     if (rest.length === 0) return existsSync(join(dir, '.git')) ? dir : null;
     for (let n = 1; n <= Math.min(rest.length, 8); n++) {

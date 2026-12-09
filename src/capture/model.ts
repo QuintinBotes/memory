@@ -72,7 +72,7 @@ function viaCli(model: FilterModel, apiModel: string, text: string, env: NodeJS.
   const pass: Record<string, string> = {};
   for (const k of ['PATH', 'HOME', 'USER', 'TMPDIR', 'CLAUDE_CONFIG_DIR']) if (env[k] !== undefined) pass[k] = env[k]!;
   const args = ['-p', '--model', apiModel, '--system-prompt', PROMPT, '--output-format', 'json', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', '', '--settings', '{"disableAllHooks":true}'];
-  const r = spawnSync('claude', args, { cwd: tmpdir(), env: pass, input: text, encoding: 'utf8', timeout: modelTimeoutMs(env), killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'] , windowsHide: true });
+  const r = spawnSync('claude', args, { cwd: tmpdir(), env: pass, input: text, encoding: 'utf8', timeout: modelTimeoutMs(env), killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   if (r.error !== undefined) throw new Error((r.error as NodeJS.ErrnoException).code === 'ENOENT' ? 'no ANTHROPIC_API_KEY and no claude on PATH; capture needs one of them' : `claude -p failed: ${r.error.message}`);
   let body: { is_error?: boolean; result?: unknown; usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number } };
   try {

@@ -6392,7 +6392,9 @@ function namedRepositories(config, text5) {
   return named;
 }
 function checkoutOf(project, root2 = sep3) {
-  const parts2 = project.split("-").slice(1);
+  const drive = /^([A-Za-z])--(.+)$/.exec(project);
+  const parts2 = drive === null ? project.split("-").slice(1) : drive[2].split("-");
+  if (drive !== null && root2 === sep3) root2 = `${drive[1]}:\\`;
   const walk = (dir, rest) => {
     if (rest.length === 0) return existsSync10(join11(dir, ".git")) ? dir : null;
     for (let n = 1; n <= Math.min(rest.length, 8); n++) {
@@ -8118,10 +8120,13 @@ function counts(file, where2, ...args) {
   }
   try {
     const current = `status = 'active' AND valid_to IS NULL`;
+    const has = new Set(db.prepare("SELECT name FROM pragma_table_info('items')").all().map((c) => c.name));
+    const added = ["pinned_at", "provisional_at"].filter((c) => !has.has(c));
+    const items = added.length === 0 ? "items" : `(SELECT *, ${added.map((c) => `NULL AS ${c}`).join(", ")} FROM items) AS items`;
     const r = db.prepare(
       `SELECT count(CASE WHEN ${current} AND NOT ${READS_EXPIRED} THEN 1 END) AS active, count(CASE WHEN status = 'proposed' THEN 1 END) AS proposed,
               count(CASE WHEN status = 'stale' THEN 1 END) AS stale, count(CASE WHEN ${current} AND ${READS_EXPIRED} THEN 1 END) AS expired
-         FROM items WHERE ${where2}`
+         FROM ${items} WHERE ${where2}`
     ).get(...args);
     return `${r["active"]} active, ${r["proposed"]} proposed, ${r["stale"]} stale, ${r["expired"]} expired`;
   } finally {

@@ -287,12 +287,6 @@ export function narrowerWins(items: Visible[]): Visible[] {
 
 const DAY = 86_400_000;
 
-/**
- * FR-006: the same matching over the active items of one store. Of two that repeat each other, the newer is left
- * active and named as superseding the older, which is the supersession proposal `memory review` already shows;
- * the owner approves or rejects it. Nothing is applied here, and a pair already waiting is not proposed twice.
- * shortcut: compares every pair of the store's active items, quadratic; index by type if a store passes ~5,000 items.
- */
 const FILLER = new Set('the a an and or of to in on for with is are was were be been by as at it its this that these those from into than then so such when which who what where after before over under more most less any all each every per via but if also only can will would should must does do did has have had'.split(' '));
 const NEGATIONS = new Set(['not', 'no', 'never', 'without', 'cannot', "can't", "don't", "doesn't", "isn't", "aren't", "won't", 'nothing', 'none']);
 
@@ -371,6 +365,12 @@ export function dedupe(db: DatabaseSync, tenant: string, dryRun: boolean): { mer
   return { merged, owned };
 }
 
+/**
+ * FR-006: the same matching over the active items of one store. Of two that repeat each other, the newer is left
+ * active and named as superseding the older, which is the supersession proposal `memory review` already shows;
+ * the owner approves or rejects it. Nothing is applied here, and a pair already waiting is not proposed twice.
+ * shortcut: compares every pair of the store's active items, quadratic; index by type if a store passes ~5,000 items.
+ */
 export function sweep(db: DatabaseSync): number {
   // Read under the write lock: two sweeps queue, and the second sees what the first proposed and any row purged since.
   return inTransaction(db, () => {

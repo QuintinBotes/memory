@@ -79,7 +79,7 @@ function hooksCheck(): Check {
 /** Starts the MCP server as Claude Code does and asks it to initialize; it opens no store to answer. */
 function mcpCheck(cwd: string): Check {
   const init = { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'memory-doctor', version: '0' } } };
-  const r = spawnSync(process.execPath, [process.argv[1]!, 'mcp'], { cwd, input: `${JSON.stringify(init)}\n`, encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'ignore'] , windowsHide: true });
+  const r = spawnSync(process.execPath, [process.argv[1]!, 'mcp'], { cwd, input: `${JSON.stringify(init)}\n`, encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const answer = (r.stdout ?? '').split('\n').flatMap((l) => {
     try {
       return [JSON.parse(l) as { id?: unknown; result?: { serverInfo?: { version?: string } } }];
@@ -167,10 +167,14 @@ function counts(file: string, where: string, ...args: string[]): string {
   }
   try {
     const current = `status = 'active' AND valid_to IS NULL`;
+    // A store a newer release has not opened for writing yet lacks the newest columns: read them as unset, as its first write will.
+    const has = new Set((db.prepare("SELECT name FROM pragma_table_info('items')").all() as { name: string }[]).map((c) => c.name));
+    const added = ['pinned_at', 'provisional_at'].filter((c) => !has.has(c));
+    const items = added.length === 0 ? 'items' : `(SELECT *, ${added.map((c) => `NULL AS ${c}`).join(', ')} FROM items) AS items`;
     const r = db.prepare(
       `SELECT count(CASE WHEN ${current} AND NOT ${READS_EXPIRED} THEN 1 END) AS active, count(CASE WHEN status = 'proposed' THEN 1 END) AS proposed,
               count(CASE WHEN status = 'stale' THEN 1 END) AS stale, count(CASE WHEN ${current} AND ${READS_EXPIRED} THEN 1 END) AS expired
-         FROM items WHERE ${where}`,
+         FROM ${items} WHERE ${where}`,
     ).get(...args) as Record<string, number>;
     return `${r['active']} active, ${r['proposed']} proposed, ${r['stale']} stale, ${r['expired']} expired`;
   } finally {

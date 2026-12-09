@@ -28,7 +28,7 @@ export const ownCommand = (command: string): boolean => /\bgit\s+(?:commit|push)
 
 export const git = (cwd: string, ...args: string[]): string | null => {
   try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 , windowsHide: true });
+    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, windowsHide: true });
   } catch {
     return null;
   }
