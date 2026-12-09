@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Merging a release PR tags `vx.y.z` and publishes a GitHub release with its CHANGELOG section, and `memory` given an unknown command names its version and links the CHANGELOG, since a newer version may have the command (#192).
 - `memory doctor` names the subagent types that started in the last 7 days without the slice, and the plan `memory init` prints lists each recall path, on or off, and its switch (#201). Plan version 19 adds the `subagentTypes` category: until you confirm it, no type is noted.
 - `memory doctor` says whether prompt recall is on and which subagent types get the slice, and the README has a "Making every session read memory" section (#201).
 - The session and subagent slices break ties of scope and support by helped minus wrong, then type (hazards and conventions first), then the newest, instead of by id, which picked captured items by their hash (#198).

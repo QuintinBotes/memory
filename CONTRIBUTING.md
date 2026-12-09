@@ -66,6 +66,21 @@ never become runtime dependencies.
 - Every GitHub Action is pinned to a full commit SHA with a version comment.
   `npm run check:pins` enforces it.
 
+## Releasing
+
+A release is one pull request titled "Release x.y.z". It sets the version in
+`package.json`, `.claude-plugin/plugin.json` and
+`.claude-plugin/marketplace.json`, and moves the `## [Unreleased]` entries in
+`CHANGELOG.md` into a new `## [x.y.z] - YYYY-MM-DD` section. Run `npm run e2e`
+before merging it.
+
+Merging it releases it: `.github/workflows/release-tag.yml` runs
+`scripts/release-tag.mjs` on every push to `main`. When the tag `vx.y.z` does
+not exist yet, it creates it, annotated, on the commit that set the version,
+and a GitHub release whose notes are that CHANGELOG section. It fails if the
+three manifests disagree or the section is missing. Otherwise it does
+nothing. Never push a release tag by hand.
+
 ## Code copied from Review Voice and Orbit
 
 Some modules are copied from [Review Voice](https://github.com/QuintinBotes/review-voice)

@@ -10676,6 +10676,7 @@ async function main(argv) {
       return;
     default:
       throw new Refusal(`unknown command ${command}
+This is memory ${pluginVersion()}; a newer version may have it: https://github.com/QuintinBotes/memory/blob/main/CHANGELOG.md
 
 ${USAGE}`, 2);
   }
