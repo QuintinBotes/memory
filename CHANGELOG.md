@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-09
+
+The consent plan is now version 19. It adds the `subagentTypes` category, which stays off until you run `memory init --confirm`; everything else keeps working on your current consent. The store schema is now version 24; it migrates on first open, and 0.10.0 still reads a migrated store.
+
+Captured items now start provisional and stay out of the session slice until something shows they help. To move what earlier versions captured to the same footing, run `memory sweep --provisional --dry-run`, then without `--dry-run`; `memory sweep --dedupe` folds rewordings of the same claim.
+
 - On Windows, the hooks no longer flash a console window: every process memory starts (the detached capture and anchor refresh, `claude -p`, `git`, `gh` and providers) is started with `windowsHide`.
 - `memory import --repo <owner/repo>` imports only the statements of that repository, so you can start with one while the tenant covers all of them.
 - Among items of the same scope and support, one the owner stated, approved, renewed or kept in triage ranks first in the session slice (#198).

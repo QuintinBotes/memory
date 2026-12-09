@@ -39,6 +39,11 @@ export function changelogSection(text, version) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // It pushes a tag and publishes a release: only the release workflow runs it, never a terminal.
+  if (process.env.GITHUB_ACTIONS !== 'true') {
+    console.error('release-tag runs only in the release workflow on main; it pushes a tag and publishes a release.');
+    process.exit(1);
+  }
   const root = dirname(dirname(fileURLToPath(import.meta.url)));
   const sh = (cmd, args, input) => execFileSync(cmd, args, { cwd: root, encoding: 'utf8', input }).trim();
 
