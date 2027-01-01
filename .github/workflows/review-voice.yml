@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: QuintinBotes/review-voice@c68e4ffcbc4eef4f18a8a152bf053e3d796473bd # v1.30.0+edd8a45 (main, unreleased)
+      - uses: QuintinBotes/review-voice@9a8c4b11b40279ca4d6bdb0b3a62f73c115c7586 # v1.30.0+edd8a45 (main, unreleased)
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           post: true
